@@ -92,6 +92,7 @@ function hostData(d) {
     case 'mu': if ($('#allowCtl').checked) shiin.input(`U ${d.b}`); break;
     case 'w': if ($('#allowCtl').checked) shiin.input(`W ${d.d}`); break;
     case 'k': if ($('#allowCtl').checked) shiin.input(`K ${d.vk} ${d.up ? 'u' : 'd'} ${d.e ? 'e' : 'n'}`); break;
+    case 'txt': if ($('#allowCtl').checked && d.s) shiin.input('T ' + btoa(unescape(encodeURIComponent(String(d.s).slice(0, 64))))); break;
     case 'ping': host.conn.send({ t: 'pong', ts: d.ts }); break;
     case 'bye': endHost('A sessão foi encerrada.'); break;
     default: fileData(d);
@@ -149,11 +150,12 @@ function openViewer(name) {
   $('#vInfo').textContent = `${name} • ${fmtId(view.id)}`;
   $('#connMsg').textContent = ''; $('#connectBtn').disabled = false;
   view.pinger = setInterval(() => view && view.conn.open && view.conn.send({ t: 'ping', ts: performance.now() }), 2000);
-  $('#vVideo').focus();
+  
 }
 
 function closeView(silent) {
   if (!view) return;
+  releaseAll();
   const v = view; view = null;
   clearInterval(v.pinger);
   if (!silent) try { v.conn.send({ t: 'bye' }); } catch {}
@@ -194,14 +196,25 @@ function vkOf(code) {
   const v = VK[code]; if (v == null) return null;
   return Array.isArray(v) ? v : [v, 0];
 }
+const keysDown = new Map(); // code -> [vk, ext]
+const plainChar = e => e.key && e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey;
 function key(e, up) {
   if ($('#viewer').hidden || !can()) return;
-  const v = vkOf(e.code); if (!v) return;
   e.preventDefault(); e.stopPropagation();
-  view.conn.send({ t: 'k', vk: v[0], e: v[1], up });
+  if (up) { // solta só o que foi apertado como tecla
+    const k = keysDown.get(e.code); if (k) { keysDown.delete(e.code); view.conn.send({ t: 'k', vk: k[0], e: k[1], up: true }); }
+    return;
+  }
+  if (e.key === 'Dead' || e.key === 'Process') return;            // acento: o caractere vem na próxima tecla
+  if (plainChar(e)) { view.conn.send({ t: 'txt', s: e.key }); return; } // letras, números, ç, á, símbolos
+  const v = vkOf(e.code); if (!v) return;
+  keysDown.set(e.code, v);
+  view.conn.send({ t: 'k', vk: v[0], e: v[1], up: false });
 }
+function releaseAll() { if (!view || !view.conn.open) return keysDown.clear(); keysDown.forEach(v => view.conn.send({ t: 'k', vk: v[0], e: v[1], up: true })); keysDown.clear(); }
 addEventListener('keydown', e => key(e, false), true);
 addEventListener('keyup', e => key(e, true), true);
+addEventListener('blur', releaseAll);
 
 // ═════════ Transferência de arquivos (nos dois sentidos) ═════════
 const xferEls = {};

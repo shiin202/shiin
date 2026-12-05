@@ -167,12 +167,13 @@ ipcMain.on('remote:overlay', (_, info) => {
     const d = screen.getPrimaryDisplay().workArea;
     overlay = new BrowserWindow({
       width: 380, height: 64, x: d.x + Math.round(d.width / 2 - 190), y: d.y + 8,
-      frame: false, transparent: true, alwaysOnTop: true, skipTaskbar: true, resizable: false, focusable: true,
+      frame: false, transparent: true, alwaysOnTop: true, skipTaskbar: true, resizable: false, focusable: false, show: false,
       webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true }
     });
     overlay.setAlwaysOnTop(true, 'screen-saver');
     overlay.setContentProtection(true); // não aparece na transmissão
     overlay.loadFile(path.join(__dirname, 'overlay.html'), { query: { nome: info.name || 'Alguém' } });
+    overlay.once('ready-to-show', () => overlay && overlay.showInactive());
     overlay.on('closed', () => { overlay = null; });
     new Notification({ title: 'Shiin', body: `${info.name} está conectado ao seu PC` }).show();
   } else if (!info && overlay) { overlay.close(); }
