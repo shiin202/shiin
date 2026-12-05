@@ -1,0 +1,61 @@
+{
+  "name": "shiin",
+  "productName": "Shiin",
+  "version": "1.1.0",
+  "description": "Shiin - Otimizador completo do PC + Acesso Remoto",
+  "main": "src/main.js",
+  "author": "Shiin",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --x64"
+  },
+  "dependencies": {
+    "peerjs": "^1.5.4"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.shiin.app",
+    "productName": "Shiin",
+    "files": [
+      "src/**/*",
+      "node_modules/peerjs/dist/peerjs.min.js",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signAndEditExecutable": false,
+      "icon": "build-icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": true,
+      "allowElevation": true,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Shiin",
+      "installerIcon": "build-icon.ico",
+      "uninstallerIcon": "build-icon.ico",
+      "installerHeaderIcon": "build-icon.ico",
+      "uninstallDisplayName": "Shiin",
+      "language": "1046",
+      "installerLanguages": [
+        "pt_BR"
+      ],
+      "runAfterFinish": true,
+      "artifactName": "Shiin-Instalador-${version}.${ext}",
+      "deleteAppDataOnUninstall": false,
+      "license": "LICENCA.txt"
+    }
+  }
+}

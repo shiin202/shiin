@@ -1,0 +1,105 @@
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const fmtGB = b => (b / 1073741824).toFixed(b > 1e11 ? 0 : 1) + ' GB';
+
+// ───────── Toasts ─────────
+function toast(msg, type = '') {
+  const t = document.createElement('div'); t.className = 'toast ' + type; t.textContent = msg;
+  $('#toasts').appendChild(t); setTimeout(() => { t.style.transition = '.4s'; t.style.opacity = 0; t.style.transform = 'translateX(60px)'; setTimeout(() => t.remove(), 400); }, 4200);
+}
+
+// ───────── Navegação ─────────
+function go(p) {
+  $$('.side a').forEach(a => a.classList.toggle('on', a.dataset.p === p));
+  const a = $(`.side a[data-p="${p}"]`); $('.ind').style.top = a.offsetTop + 'px';
+  $$('.page').forEach(s => s.classList.toggle('on', s.id === 'p-' + p));
+}
+$$('.side a').forEach(a => a.onclick = () => go(a.dataset.p));
+
+// ───────── Console ─────────
+$('#consoleHead').onclick = () => $('#console').classList.toggle('open');
+function log(line) {
+  const el = $('#log'), s = document.createElement('div');
+  s.textContent = line;
+  if (/^(✅|OK)/.test(line)) s.className = 'ok'; else if (/^(⚠️|Aviso)/.test(line)) s.className = 'w'; else if (/^(⚡|↩️|🛡️|═)/.test(line)) s.className = 'h';
+  el.appendChild(s); el.scrollTop = el.scrollHeight;
+}
+shiin.onLog(d => log(d.line));
+
+// ───────── Otimizações ─────────
+const ICONS = { ram: '🧠', temp: '🗑️', cache: '🧹', lixeira: '♻️', flushdns: '🌐', dism: '🧬', saude: '❤️', scan: '🔍', trim: '💾', sfc: '🛠️', energia: '🔋', gamemode: '🎮', prioridade: '🚀', gpusched: '🖥️', visual: '✨', bgapps: '⛔', servicos: '⚙️', telemetria: '🕵️', startup: '📋', mouse: '🖱️', mousebuffer: '⌖', teclado: '⌨️', timer: '⏱️', nagle: '📶', throttle: '🌊', tcp: '🔧', pingtest: '📍', dnstest: '🏁', dnsapply: '🎯', netreset: '🩹' };
+let TW = [];
+let busy = 0;
+const setBusy = d => { busy += d; $('#busy').textContent = busy ? `● executando ${busy}…` : ''; $('#tbStatus').textContent = busy ? 'Otimizando…' : 'Sistema pronto'; fxBoost(busy > 0); };
+
+async function runTweak(id, mode = 'apply') {
+  const card = $(`.tw[data-id="${id}"]`); card && card.classList.add('running');
+  $('#console').classList.add('open'); setBusy(1);
+  const r = await shiin.run(id, mode);
+  setBusy(-1);
+  if (card) { card.classList.remove('running'); card.classList.remove('done'); void card.offsetWidth; card.classList.add('done'); }
+  const t = TW.find(x => x.id === id);
+  if (t && t.hasUndo) { t.applied = mode !== 'undo'; renderCard(t); }
+  return r;
+}
+
+function renderCard(t) {
+  let el = $(`.tw[data-id="${t.id}"]`);
+  if (!el) { el = document.createElement('div'); el.className = 'card tw'; el.dataset.id = t.id; }
+  el.innerHTML = `<div class="top"><div class="ic">${ICONS[t.id] || '⚡'}</div><div><h4></h4><p></p></div></div>
+    <div class="acts"><button class="primary sm go">${t.hasUndo ? (t.applied ? 'Aplicar de novo' : 'Aplicar') : 'Executar'}</button>
+    ${t.hasUndo ? `<button class="ghost sm undo" ${t.applied ? '' : 'disabled'}>↩ Desfazer</button>` : ''}
+    ${t.applied ? '<span class="badge">ATIVO</span>' : ''}</div>`;
+  el.querySelector('h4').textContent = t.title; el.querySelector('p').textContent = t.desc;
+  el.querySelector('.go').onclick = () => runTweak(t.id, 'apply');
+  const u = el.querySelector('.undo'); if (u) u.onclick = () => runTweak(t.id, 'undo');
+  return el;
+}
+
+(async () => {
+  TW = await shiin.tweaks();
+  $$('.tweaks').forEach(box => TW.filter(t => t.cat === box.dataset.cat).forEach((t, i) => { const c = renderCard(t); c.style.animationDelay = i * 60 + 'ms'; box.appendChild(c); }));
+})();
+
+$('#boostAll').onclick = async () => {
+  const list = TW.filter(t => t.safe);
+  if (!confirm(`O Shiin vai criar um ponto de restauração e aplicar ${list.length} otimizações seguras.\nContinuar?`)) return;
+  const b = $('#boostAll'); b.classList.add('working'); $('.boost-wrap').classList.add('working');
+  log('═════════ OTIMIZAÇÃO COMPLETA ═════════');
+  for (const t of list) await runTweak(t.id, 'apply');
+  b.classList.remove('working'); $('.boost-wrap').classList.remove('working');
+  log('═════════ PRONTO! Reinicie o PC para valer tudo. ═════════');
+  toast('PC otimizado! Reinicie para aplicar tudo. 🚀', 'ok');
+  loadDisks();
+};
+
+// ───────── Status ao vivo ─────────
+const hist = Array(60).fill(0);
+function spark() {
+  const c = $('#spark'), x = c.getContext('2d'); c.width = c.clientWidth * devicePixelRatio; c.height = 70 * devicePixelRatio;
+  const W = c.width, H = c.height, g = x.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, 'rgba(0,240,255,.45)'); g.addColorStop(1, 'rgba(166,77,255,0)');
+  x.beginPath(); hist.forEach((v, i) => { const px = i / (hist.length - 1) * W, py = H - v / 100 * H * .92 - 2; i ? x.lineTo(px, py) : x.moveTo(px, py); });
+  x.strokeStyle = '#00f0ff'; x.lineWidth = 2 * devicePixelRatio; x.shadowColor = '#00f0ff'; x.shadowBlur = 10; x.stroke();
+  x.lineTo(W, H); x.lineTo(0, H); x.closePath(); x.fillStyle = g; x.shadowBlur = 0; x.fill();
+}
+const setGauge = (el, pct) => { el.style.strokeDashoffset = 314 - 314 * pct / 100; };
+async function tick() {
+  const s = await shiin.stats();
+  const ram = Math.round(s.ramUsed / s.ramTotal * 100);
+  setGauge($('#gCpu'), s.cpu); setGauge($('#gRam'), ram);
+  $('#vCpu').textContent = s.cpu + '%'; $('#vRam').textContent = ram + '%';
+  $('#vRamTxt').textContent = `RAM ${fmtGB(s.ramUsed)} / ${fmtGB(s.ramTotal)}`;
+  $('#uName').textContent = s.user; $('#cpuName').textContent = s.cpuName; $('#cores').textContent = s.cores + ' threads';
+  const h = Math.floor(s.uptime / 3600), m = Math.floor(s.uptime % 3600 / 60); $('#uptime').textContent = `Ligado há ${h}h ${m}min`;
+  hist.push(s.cpu); hist.shift(); spark();
+  window.myHost = s.host;
+}
+setInterval(tick, 1000); tick();
+
+async function loadDisks() {
+  const d = await shiin.disks();
+  $('#diskList').innerHTML = d.map(v => { const used = v.size - v.free, p = Math.round(used / v.size * 100); return `<div class="d"><div class="l"><span>${v.letter}: ${v.label || ''}</span><span>${fmtGB(v.free)} livres</span></div><div class="bar"><i data-w="${p}"></i></div></div>`; }).join('') || '<p class="muted">—</p>';
+  requestAnimationFrame(() => $$('#diskList .bar i').forEach(i => i.style.width = i.dataset.w + '%'));
+}
+loadDisks();

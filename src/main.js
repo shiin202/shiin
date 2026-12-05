@@ -1,0 +1,253 @@
+const { app, BrowserWindow, ipcMain, desktopCapturer, screen, shell, dialog, Notification } = require('electron');
+const { spawn, execSync } = require('child_process');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const tweaks = require('./tweaks');
+
+app.setName('Shiin');
+if (process.platform === 'win32') app.setAppUserModelId('com.shiin.app');
+
+let win, overlay, inputProc;
+const dataDir = path.join(app.getPath('appData'), 'Shiin');
+const stateFile = path.join(dataDir, 'aplicados.json');
+fs.mkdirSync(dataDir, { recursive: true });
+
+// ───────── Administrador ─────────
+function isAdmin() {
+  try { execSync('net session', { stdio: 'ignore' }); return true; } catch { return false; }
+}
+function relaunchAsAdmin() {
+  const args = process.argv.slice(1).map(a => `'${a.replace(/'/g, "''")}'`).join(',');
+  const cmd = `Start-Process -FilePath '${process.execPath}' ${args ? `-ArgumentList ${args}` : ''} -Verb RunAs`;
+  spawn('powershell.exe', ['-NoProfile', '-Command', cmd], { detached: true, stdio: 'ignore' }).unref();
+}
+
+// ───────── PowerShell ─────────
+function runPS(script, onLine) {
+  return new Promise(resolve => {
+    const full = `$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8\n${script}`;
+    const enc = Buffer.from(full, 'utf16le').toString('base64');
+    const p = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc], { windowsHide: true });
+    let out = '';
+    const handle = d => {
+      const t = d.toString('utf8');
+      out += t;
+      t.split(/\r?\n/).filter(l => l.trim()).forEach(l => onLine && onLine(l));
+    };
+    p.stdout.on('data', handle);
+    p.stderr.on('data', handle);
+    p.on('close', code => resolve({ code, out }));
+    p.on('error', e => resolve({ code: -1, out: String(e) }));
+  });
+}
+
+const readState = () => { try { return JSON.parse(fs.readFileSync(stateFile, 'utf8')); } catch { return {}; } };
+const writeState = s => fs.writeFileSync(stateFile, JSON.stringify(s, null, 2));
+
+let restorePointDone = false;
+async function ensureBackup(log) {
+  if (restorePointDone) return;
+  restorePointDone = true;
+  log('🛡️ Criando ponto de restauração e backup do registro...');
+  const bk = path.join(dataDir, 'backup-' + new Date().toISOString().replace(/[:.]/g, '-'));
+  fs.mkdirSync(bk, { recursive: true });
+  await runPS(`
+Enable-ComputerRestore -Drive "$env:SystemDrive\\" -ErrorAction SilentlyContinue
+New-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\SystemRestore' -Name SystemRestorePointCreationFrequency -Value 0 -PropertyType DWord -Force | Out-Null
+try { Checkpoint-Computer -Description 'Shiin - antes de otimizar' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop; Write-Output 'Ponto de restauração criado' } catch { Write-Output "Aviso: não deu para criar ponto de restauração ($($_.Exception.Message))" }
+reg export "HKCU\\Control Panel" "${bk}\\hkcu-controlpanel.reg" /y | Out-Null
+reg export "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile" "${bk}\\systemprofile.reg" /y | Out-Null
+reg export "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Interfaces" "${bk}\\tcpip.reg" /y | Out-Null
+Write-Output 'Backup do registro salvo em ${bk.replace(/\\/g, '\\\\')}'`, log);
+}
+
+// ───────── Janela ─────────
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1280, height: 800, minWidth: 1050, minHeight: 680,
+    frame: false, backgroundColor: '#05060f', show: false,
+    icon: path.join(__dirname, 'icon.png'),
+    webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
+  });
+  win.loadFile(path.join(__dirname, 'index.html'));
+  win.once('ready-to-show', () => win.show());
+  win.on('closed', () => { win = null; app.quit(); });
+}
+
+app.whenReady().then(() => {
+  if (process.platform === 'win32' && !isAdmin() && !process.argv.includes('--sem-admin')) {
+    relaunchAsAdmin();
+    return app.quit();
+  }
+  createWindow();
+});
+app.on('window-all-closed', () => app.quit());
+app.on('before-quit', () => { try { inputProc && inputProc.kill(); } catch {} });
+
+// ───────── IPC: janela ─────────
+ipcMain.on('win', (_, a) => {
+  if (!win) return;
+  if (a === 'min') win.minimize();
+  if (a === 'max') win.isMaximized() ? win.unmaximize() : win.maximize();
+  if (a === 'close') win.close();
+});
+
+// ───────── IPC: otimizações ─────────
+ipcMain.handle('tweaks:list', () => {
+  const st = readState();
+  return tweaks.map(t => ({ id: t.id, cat: t.cat, title: t.title, desc: t.desc, safe: t.safe, hasUndo: !!t.undo, applied: !!st[t.id] }));
+});
+
+ipcMain.handle('tweaks:run', async (e, id, mode) => {
+  const t = tweaks.find(x => x.id === id);
+  if (!t) return { ok: false };
+  const log = l => e.sender.send('log', { id, line: l });
+  if (process.platform === 'win32' && !isAdmin()) { log('⚠️ O Shiin abriu sem permissão de administrador. Feche e abra pelo atalho do Shiin para otimizar.'); return { ok: false }; }
+  if (t.undo || mode === 'apply') await ensureBackup(log);
+  const script = mode === 'undo' ? t.undo : t.apply;
+  if (!script) return { ok: false };
+  log(mode === 'undo' ? `↩️ Desfazendo: ${t.title}` : `⚡ ${t.title}`);
+  const r = await runPS(script, log);
+  if (t.undo) { const st = readState(); if (mode === 'undo') delete st[id]; else st[id] = Date.now(); writeState(st); }
+  log(r.code === 0 ? '✅ Concluído' : `⚠️ Terminou com código ${r.code}`);
+  return { ok: r.code === 0 };
+});
+
+ipcMain.handle('restore:open', () => spawn('rstrui.exe', [], { detached: true }));
+
+// ───────── IPC: status do sistema ─────────
+let lastCpu = os.cpus();
+ipcMain.handle('sys:stats', () => {
+  const now = os.cpus();
+  let idle = 0, total = 0;
+  now.forEach((c, i) => {
+    const p = lastCpu[i].times, n = c.times;
+    const t = Object.keys(n).reduce((s, k) => s + (n[k] - p[k]), 0);
+    total += t; idle += n.idle - p.idle;
+  });
+  lastCpu = now;
+  return {
+    cpu: total ? Math.round(100 - (idle / total) * 100) : 0,
+    ramUsed: os.totalmem() - os.freemem(), ramTotal: os.totalmem(),
+    cpuName: now[0].model.trim(), cores: now.length, host: os.hostname(), user: os.userInfo().username,
+    uptime: os.uptime()
+  };
+});
+ipcMain.handle('sys:disks', async () => {
+  const r = await runPS(`Get-Volume | Where-Object { $_.DriveLetter -and $_.DriveType -eq 'Fixed' } | ForEach-Object { "$($_.DriveLetter)|$($_.Size)|$($_.SizeRemaining)|$($_.FileSystemLabel)" }`);
+  return r.out.split(/\r?\n/).filter(l => l.includes('|')).map(l => { const [d, s, f, n] = l.split('|'); return { letter: d, size: +s, free: +f, label: n }; });
+});
+
+// ───────── IPC: acesso remoto ─────────
+ipcMain.handle('remote:source', async () => {
+  const primary = screen.getPrimaryDisplay();
+  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } });
+  const s = sources.find(x => String(x.display_id) === String(primary.id)) || sources[0];
+  const sf = primary.scaleFactor;
+  return { id: s.id, width: Math.round(primary.size.width * sf), height: Math.round(primary.size.height * sf) };
+});
+
+function startInput() {
+  if (inputProc && !inputProc.killed) return;
+  const file = path.join(dataDir, 'input.ps1');
+  fs.writeFileSync(file, fs.readFileSync(path.join(__dirname, 'input.ps1'), 'utf8'));
+  inputProc = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', file], { windowsHide: true, stdio: ['pipe', 'ignore', 'ignore'] });
+  inputProc.on('exit', () => { inputProc = null; });
+}
+ipcMain.on('remote:input', (_, line) => {
+  if (!inputProc) startInput();
+  try { inputProc.stdin.write(line + '\n'); } catch {}
+});
+ipcMain.on('remote:stopInput', () => { try { inputProc && inputProc.kill(); } catch {} inputProc = null; });
+
+// Aviso fixo na tela de quem está sendo acessado
+ipcMain.on('remote:overlay', (_, info) => {
+  if (info && !overlay) {
+    const d = screen.getPrimaryDisplay().workArea;
+    overlay = new BrowserWindow({
+      width: 380, height: 64, x: d.x + Math.round(d.width / 2 - 190), y: d.y + 8,
+      frame: false, transparent: true, alwaysOnTop: true, skipTaskbar: true, resizable: false, focusable: true,
+      webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true }
+    });
+    overlay.setAlwaysOnTop(true, 'screen-saver');
+    overlay.setContentProtection(true); // não aparece na transmissão
+    overlay.loadFile(path.join(__dirname, 'overlay.html'), { query: { nome: info.name || 'Alguém' } });
+    overlay.on('closed', () => { overlay = null; });
+    new Notification({ title: 'Shiin', body: `${info.name} está conectado ao seu PC` }).show();
+  } else if (!info && overlay) { overlay.close(); }
+});
+ipcMain.on('remote:endFromOverlay', () => { win && win.webContents.send('remote:forceEnd'); });
+
+// Transferência de arquivos
+const recvDir = path.join(app.getPath('downloads'), 'Shiin Recebidos');
+const streams = {};
+ipcMain.handle('file:open', (_, id, name) => {
+  fs.mkdirSync(recvDir, { recursive: true });
+  let safe = path.basename(name).replace(/[<>:"/\\|?*]/g, '_');
+  let target = path.join(recvDir, safe), i = 1;
+  while (fs.existsSync(target)) { const p = path.parse(safe); target = path.join(recvDir, `${p.name} (${i++})${p.ext}`); }
+  streams[id] = { ws: fs.createWriteStream(target), target };
+  return target;
+});
+ipcMain.on('file:chunk', (_, id, buf) => { const s = streams[id]; if (s) s.ws.write(Buffer.from(buf)); });
+ipcMain.handle('file:close', (_, id) => new Promise(r => { const s = streams[id]; if (!s) return r(null); s.ws.end(() => { delete streams[id]; r(s.target); }); }));
+ipcMain.handle('file:showFolder', () => { fs.mkdirSync(recvDir, { recursive: true }); shell.openPath(recvDir); });
+ipcMain.handle('file:pick', async () => {
+  const r = await dialog.showOpenDialog(win, { properties: ['openFile', 'multiSelections'] });
+  return r.canceled ? [] : r.filePaths.map(p => ({ path: p, name: path.basename(p), size: fs.statSync(p).size }));
+});
+ipcMain.handle('file:read', (_, p, start, len) => {
+  const fd = fs.openSync(p, 'r'); const b = Buffer.alloc(len);
+  const n = fs.readSync(fd, b, 0, len, start); fs.closeSync(fd);
+  return b.subarray(0, n);
+});
+ipcMain.handle('clip:write', (_, t) => require('electron').clipboard.writeText(t));
+
+// ═════════ Atualização automática (GitHub Releases, grátis) ═════════
+const { net } = require('electron');
+const UPDATE = require('./update-config.json'); // { owner, repo }
+const verNum = v => String(v).replace(/^v/i, '').split('.').map(n => parseInt(n) || 0);
+const isNewer = (a, b) => { const x = verNum(a), y = verNum(b); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+let updState = { status: 'idle' }, updFile = null;
+const sendUpd = () => win && win.webContents.send('update:state', updState);
+
+async function checkUpdate(manual) {
+  if (!UPDATE.owner || UPDATE.owner === 'SEU_USUARIO') { if (manual) { updState = { status: 'error', msg: 'Atualização ainda não configurada.' }; sendUpd(); } return; }
+  if (['downloading', 'ready'].includes(updState.status)) return sendUpd();
+  try {
+    updState = { status: 'checking' }; if (manual) sendUpd();
+    const r = await net.fetch(`https://api.github.com/repos/${UPDATE.owner}/${UPDATE.repo}/releases/latest`, { headers: { 'User-Agent': 'Shiin-Updater', Accept: 'application/vnd.github+json' } });
+    if (!r.ok) throw new Error('GitHub respondeu ' + r.status);
+    const rel = await r.json();
+    const asset = (rel.assets || []).find(a => /\.exe$/i.test(a.name));
+    if (!asset || !isNewer(rel.tag_name, app.getVersion())) { updState = { status: 'latest', version: app.getVersion() }; if (manual) sendUpd(); return; }
+    const version = rel.tag_name.replace(/^v/i, '');
+    updState = { status: 'downloading', version, notes: rel.body || '', pct: 0 }; sendUpd();
+    const dl = await net.fetch(asset.browser_download_url, { headers: { 'User-Agent': 'Shiin-Updater' } });
+    if (!dl.ok) throw new Error('Download falhou (' + dl.status + ')');
+    const total = +dl.headers.get('content-length') || asset.size;
+    const file = path.join(os.tmpdir(), `Shiin-Update-${version}.exe`);
+    const ws = fs.createWriteStream(file), hash = require('crypto').createHash('sha256');
+    const reader = dl.body.getReader(); let got = 0, lastPct = -1;
+    for (;;) {
+      const { done, value } = await reader.read(); if (done) break;
+      ws.write(Buffer.from(value)); hash.update(value); got += value.length;
+      const pct = Math.floor(got / total * 100); if (pct !== lastPct) { lastPct = pct; updState.pct = pct; sendUpd(); }
+    }
+    await new Promise(res => ws.end(res));
+    if (asset.digest && asset.digest.startsWith('sha256:') && asset.digest.slice(7) !== hash.digest('hex')) { fs.rmSync(file, { force: true }); throw new Error('Arquivo corrompido, vai tentar de novo depois.'); }
+    updFile = file; updState = { status: 'ready', version, notes: updState.notes }; sendUpd();
+  } catch (e) { updState = { status: 'error', msg: e.message }; if (manual) sendUpd(); }
+}
+ipcMain.handle('update:check', () => checkUpdate(true));
+ipcMain.handle('update:state', () => ({ ...updState, current: app.getVersion() }));
+ipcMain.handle('update:install', () => {
+  if (!updFile || !fs.existsSync(updFile)) return false;
+  try { inputProc && inputProc.kill(); } catch {}
+  // instala em silêncio (mesma pasta) e o instalador reabre o Shiin no fim
+  spawn('powershell.exe', ['-NoProfile', '-Command', `Start-Process -FilePath '${updFile}' -ArgumentList '/S' -Verb RunAs`], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  setTimeout(() => app.exit(0), 800);
+  return true;
+});
+app.whenReady().then(() => { setTimeout(() => checkUpdate(false), 8000); setInterval(() => checkUpdate(false), 3 * 60 * 60 * 1000); });

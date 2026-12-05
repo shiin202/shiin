@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="UTF-8">
+<style>
+  html,body{margin:0;background:transparent;font-family:'Segoe UI',sans-serif;overflow:hidden;-webkit-user-select:none}
+  .bar{margin:4px;height:52px;border-radius:16px;display:flex;align-items:center;gap:12px;padding:0 10px 0 16px;color:#fff;
+    background:linear-gradient(90deg,rgba(255,40,110,.92),rgba(140,40,255,.92));box-shadow:0 0 24px rgba(255,40,140,.6);-webkit-app-region:drag}
+  .dot{width:10px;height:10px;border-radius:50%;background:#fff;animation:p 1s infinite}
+  @keyframes p{50%{opacity:.2}}
+  .t{flex:1;font-size:13px;line-height:1.2}.t b{display:block;font-size:14px}
+  button{-webkit-app-region:no-drag;border:0;border-radius:10px;padding:9px 14px;font-weight:700;cursor:pointer;background:#fff;color:#d0105a}
+</style></head>
+<body><div class="bar"><div class="dot"></div><div class="t"><b id="n"></b>está controlando seu PC</div><button id="b">Encerrar</button></div>
+<script>
+  document.getElementById('n').textContent = new URLSearchParams(location.search).get('nome');
+  document.getElementById('b').onclick = () => window.shiin.endFromOverlay();
+</script></body></html>

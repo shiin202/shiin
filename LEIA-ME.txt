@@ -1,0 +1,34 @@
+SHIIN - Otimizador + Acesso Remoto
+===================================
+
+COMO ABRIR
+1. Extraia a pasta toda (botão direito > Extrair tudo).
+2. Abra "Shiin.exe". Ele pede para rodar como Administrador: clique em Sim
+   (precisa disso para mexer em regedit, serviços e discos).
+3. Se o Windows mostrar "O Windows protegeu o computador":
+   clique em "Mais informações" > "Executar assim mesmo".
+
+OTIMIZAR
+- "OTIMIZAR TUDO" aplica só os ajustes seguros.
+- Antes da primeira otimização, o Shiin cria um ponto de restauração
+  e salva backup do registro em %APPDATA%\Shiin.
+- Todo ajuste com "Desfazer" volta ao padrão do Windows.
+- Se algo der errado: botão "Restaurar sistema" (canto inferior esquerdo).
+- Reinicie o PC depois de otimizar.
+
+ACESSO REMOTO (igual AnyDesk)
+1. Os dois PCs precisam ter o Shiin aberto.
+2. Seu amigo te passa o ID dele (9 números).
+3. Você digita o ID e clica em Conectar.
+4. No PC dele aparece o pedido: ele clica em Aceitar.
+5. Pronto: você vê e controla a tela. No PC dele fica uma barra rosa
+   avisando, com botão "Encerrar".
+- Arquivos: botão "Enviar arquivos" (funciona nos dois sentidos).
+  Recebidos vão para Downloads\Shiin Recebidos.
+- Ele pode desligar "Permitir que controlem mouse e teclado" para
+  você só ver a tela.
+
+OBSERVAÇÕES
+- Telas de UAC (aviso de administrador) do outro PC não podem ser
+  clicadas à distância. É uma proteção do Windows.
+- A tecla Windows e Alt+Tab ficam no seu PC, não vão para o outro.

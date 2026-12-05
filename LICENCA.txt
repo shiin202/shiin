@@ -1,0 +1,13 @@
+SHIIN - Otimizador + Acesso Remoto
+
+Bem-vindo ao instalador do Shiin!
+
+O que o Shiin faz:
+- Otimiza o PC (limpeza, discos, registro, serviços, input lag, rede).
+- Antes de mudar qualquer coisa, cria um ponto de restauração e backup.
+- Acesso remoto: só funciona quando a pessoa do outro PC clica em
+  "Aceitar". Durante a sessão aparece um aviso na tela com botão
+  "Encerrar".
+
+Use o acesso remoto só com pessoas que você conhece e confia.
+O programa é fornecido "como está", sem garantias.
