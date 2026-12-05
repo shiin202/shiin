@@ -10,7 +10,7 @@ android {
     applicationId "com.shiin.remote"
     minSdk 24
     targetSdk 34
-    versionCode ((System.getenv("GITHUB_RUN_NUMBER") ?: "1") as Integer) + 100
+    versionCode = Integer.parseInt(System.getenv("GITHUB_RUN_NUMBER") ?: "1") + 100
     versionName "1.1.0"
   }
   signingConfigs {
