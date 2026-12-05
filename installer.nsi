@@ -102,15 +102,16 @@ Section "Atalho na Área de Trabalho" SecDesk
   CreateShortCut "$DESKTOP\Shiin.lnk" "$INSTDIR\Shiin.exe" "" "$INSTDIR\Shiin.exe" 0
 SectionEnd
 
-Section /o "Iniciar com o Windows (para receber acessos)" SecAuto
+Section /o "Iniciar com o Windows (para acessar de longe)" SecAuto
   SetRegView 64
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "Shiin" '"$INSTDIR\Shiin.exe" --sem-admin'
+  DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "Shiin"
+  nsExec::Exec 'schtasks /Create /F /TN "Shiin" /SC ONLOGON /RL HIGHEST /TR "\"$INSTDIR\Shiin.exe\" --minimizado"'
 SectionEnd
 
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMain} "Os arquivos do programa."
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesk} "Cria um ícone do Shiin na Área de Trabalho."
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecAuto} "Abre o Shiin junto com o Windows, para o PC já ficar pronto para acesso remoto."
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecAuto} "Abre o Shiin escondido na bandeja quando o Windows liga, para você acessar o PC de qualquer lugar."
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Section "Uninstall"
@@ -121,6 +122,7 @@ Section "Uninstall"
   Delete "$DESKTOP\Shiin.lnk"
   RMDir /r "$SMPROGRAMS\Shiin"
   DeleteRegValue HKLM "Software\Microsoft\Windows\CurrentVersion\Run" "Shiin"
+  nsExec::Exec 'schtasks /Delete /F /TN "Shiin"'
   DeleteRegKey HKLM "${UNINSTKEY}"
   DeleteRegKey HKLM "Software\Shiin"
   RMDir /r "$INSTDIR"

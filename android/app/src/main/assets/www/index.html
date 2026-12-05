@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>Shiin</title>
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="auth.css">
+</head>
+<body>
+<canvas id="bg"></canvas>
+
+<!-- ═════ INÍCIO ═════ -->
+<main id="home">
+  <header>
+    <div class="logo">SHIIN</div>
+    <div class="sub">REMOTE</div>
+    <div class="net" id="net"><i></i><span>Conectando…</span></div>
+    <div class="hello">Olá, <b id="nick">—</b> 👾 <button id="logout">Sair</button></div>
+  </header>
+
+  <div id="updBanner" class="banner" hidden>⟳ Nova versão do app disponível <button id="updGo">Baixar</button></div>
+
+  <section class="card glow">
+    <h3>Acessar um PC</h3>
+    <input id="id" class="idin" placeholder="ID do PC" inputmode="numeric" maxlength="11" autocomplete="off">
+    <input id="pass" class="in" type="password" placeholder="Senha (acesso sem supervisão)" autocomplete="off">
+    <p class="hint">Sem senha, alguém no PC precisa tocar em <b>Aceitar</b>.</p>
+    <label class="chk"><input type="checkbox" id="remember" checked><span></span>Lembrar este PC neste celular</label>
+    <button class="primary wide" id="go">CONECTAR ⧉</button>
+    <p class="msg" id="msg"></p>
+  </section>
+
+  <section class="card" id="savedCard" hidden>
+    <h3>Meus PCs</h3>
+    <div id="saved"></div>
+  </section>
+
+
+  <p class="ver" id="ver"></p>
+</main>
+
+<!-- ═════ SESSÃO ═════ -->
+<div id="session" hidden>
+  <div id="stage">
+    <video id="video" autoplay playsinline muted></video>
+    <div id="cursorDot"></div>
+  </div>
+  <div id="wait" class="wait"><div class="spin"></div><span id="waitTxt">Esperando o PC aceitar…</span></div>
+
+  <div id="topbar">
+    <span class="live"><i></i><b id="sName">PC</b></span>
+    <span id="ping"></span>
+    <span id="modeLbl">Trackpad</span>
+  </div>
+
+  <div id="fab">⋮</div>
+  <nav id="tools" hidden>
+    <button data-a="kb">⌨<span>Teclado</span></button>
+    <button data-a="mode">🖱<span>Modo</span></button>
+    <button data-a="zoomin">＋<span>Zoom</span></button>
+    <button data-a="zoomout">－<span>Zoom</span></button>
+    <button data-a="opt">⚡<span>Otimizar</span></button>
+    <button data-a="files">📁<span>Arquivos</span></button>
+    <button data-a="q">📶<span>Qualidade</span></button>
+    <button data-a="end" class="end">✕<span>Sair</span></button>
+  </nav>
+
+  <div id="keys" hidden>
+    <button data-mod="ctrl">Ctrl</button><button data-mod="alt">Alt</button><button data-mod="shift">Shift</button><button data-k="91,1">Win</button>
+    <button data-k="27">Esc</button><button data-k="9">Tab</button><button data-k="8">⌫</button><button data-k="13">Enter</button>
+    <button data-k="37,1">←</button><button data-k="38,1">↑</button><button data-k="40,1">↓</button><button data-k="39,1">→</button>
+    <button data-k="46,1">Del</button><button data-k="36,1">Home</button><button data-k="35,1">End</button>
+    <button data-combo="ctrl+67">Copiar</button><button data-combo="ctrl+86">Colar</button><button data-combo="ctrl+90">Desfazer</button><button data-combo="alt+115">Alt+F4</button><button data-combo="win+68">Área de trabalho</button>
+    <button data-k="116">F5</button><button data-k="122">F11</button>
+    <button class="close" data-a="kbclose">▼</button>
+  </div>
+  <input id="kb" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
+
+  <!-- painéis -->
+  <div class="sheet" id="optSheet" hidden>
+    <div class="sh"><b>⚡ Otimizar o PC</b><button data-close>✕</button></div>
+    <button class="primary wide" id="optAll">OTIMIZAR TUDO (seguro)</button>
+    <div id="optList"></div>
+    <pre id="optLog"></pre>
+  </div>
+  <div class="sheet" id="fileSheet" hidden>
+    <div class="sh"><b>📁 Arquivos</b><button data-close>✕</button></div>
+    <label class="primary wide filebtn">📤 Enviar arquivos para o PC<input type="file" id="filePick" multiple></label>
+    <p class="hint">No PC chegam em Downloads › Shiin Recebidos. O que o PC mandar chega aqui em Download › Shiin.</p>
+    <div id="xfers"></div>
+  </div>
+  <div class="sheet" id="qSheet" hidden>
+    <div class="sh"><b>📶 Qualidade da imagem</b><button data-close>✕</button></div>
+    <button class="opt" data-q="12000000,1,60">Máxima (Wi-Fi bom)</button>
+    <button class="opt" data-q="5000000,1,30">Alta</button>
+    <button class="opt" data-q="2000000,1.5,30">Média</button>
+    <button class="opt" data-q="700000,2,20">Economia (4G)</button>
+    <p class="hint">Trackpad: arraste para mover o mouse, toque para clicar, toque com 2 dedos para botão direito, segure e arraste para arrastar, 2 dedos arrastando = rolar, pinça = zoom.</p>
+  </div>
+</div>
+
+<div class="modal" id="ask" hidden><div class="mbox"><p id="askTxt"></p><div class="row"><button class="ghost" id="askNo">Cancelar</button><button class="primary" id="askYes">OK</button></div></div></div>
+<div id="toasts"></div>
+
+<script src="firebase-app-compat.js"></script>
+<script src="firebase-auth-compat.js"></script>
+<script src="firebase-firestore-compat.js"></script>
+<script src="firebase-config.js"></script>
+<script src="auth.js"></script>
+<script src="peerjs.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,53 @@
+name: App Android (APK)
+
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', '.github/workflows/android.yml']
+  workflow_dispatch: {}
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Chave de assinatura (se configurada)
+        env:
+          KS: ${{ secrets.SHIIN_KEYSTORE }}
+        run: |
+          if [ -n "$KS" ]; then echo "$KS" | base64 -d > android/app/shiin.jks; echo "Usando chave do Shiin"; else echo "Sem chave: assinatura de teste"; fi
+
+      - name: Compilar APK
+        env:
+          SHIIN_KS_PASS: ${{ secrets.SHIIN_KS_PASS }}
+        run: gradle -p android assembleRelease --no-daemon
+
+      - name: Publicar na branch android
+        run: |
+          V=$(grep -m1 versionName android/app/build.gradle | sed -E 's/.*"(.*)".*/\1/')
+          mkdir out
+          cp android/app/build/outputs/apk/release/app-release.apk out/Shiin.apk
+          printf '{"version":"%s","apk":"https://github.com/%s/raw/android/Shiin.apk"}\n' "$V" "$GITHUB_REPOSITORY" > out/version.json
+          cd out
+          git init -q -b android
+          git add -A
+          git -c user.name=github-actions -c user.email=actions@github.com commit -qm "Shiin Android $V"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}" android
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Shiin-Android
+          path: out/Shiin.apk

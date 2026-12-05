@@ -11,6 +11,9 @@ public static class ShiinInput {
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
   [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
   [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
+  [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; }
+  [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
+  public static void MoveBy(int dx, int dy) { POINT p; GetCursorPos(out p); SetCursorPos(p.X + dx, p.Y + dy); }
   static int SZ = Marshal.SizeOf(typeof(INPUT));
   static void Send(params INPUT[] a) { SendInput((uint)a.Length, a, SZ); }
   public static void Mouse(uint flags, int data) { var i = new INPUT(); i.type = 0; i.u.mi.dwFlags = flags; i.u.mi.mouseData = (uint)data; Send(i); }
@@ -37,6 +40,7 @@ while (($l = [Console]::In.ReadLine()) -ne $null) {
   try {
     switch ($p[0]) {
       'M' { [ShiinInput]::SetCursorPos([int]([double]::Parse($p[1], $inv) * $w), [int]([double]::Parse($p[2], $inv) * $h)) | Out-Null }
+      'R' { [ShiinInput]::MoveBy([int][double]::Parse($p[1], $inv), [int][double]::Parse($p[2], $inv)) }
       'D' { [ShiinInput]::Mouse([uint32]$down[[int]$p[1]], 0) }
       'U' { [ShiinInput]::Mouse([uint32]$up[[int]$p[1]], 0) }
       'W' { [ShiinInput]::Mouse([uint32]0x0800, [int]$p[1]) }

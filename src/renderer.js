@@ -8,6 +8,17 @@ function toast(msg, type = '') {
   $('#toasts').appendChild(t); setTimeout(() => { t.style.transition = '.4s'; t.style.opacity = 0; t.style.transform = 'translateX(60px)'; setTimeout(() => t.remove(), 400); }, 4200);
 }
 
+// ───────── Caixa de confirmação (sem window.confirm, que trava o teclado no Electron) ─────────
+function askBox(text) {
+  return new Promise(res => {
+    const m = document.createElement('div'); m.className = 'modal';
+    m.innerHTML = '<div class="mbox"><div class="mico">?</div><p class="askt"></p><div class="row c"><button class="ghost">Cancelar</button><button class="primary">Confirmar</button></div></div>';
+    m.querySelector('.askt').textContent = text; document.body.appendChild(m);
+    const done = v => { m.remove(); res(v); };
+    m.querySelector('.ghost').onclick = () => done(false); m.querySelector('.primary').onclick = () => done(true);
+  });
+}
+
 // ───────── Navegação ─────────
 function go(p) {
   $$('.side a').forEach(a => a.classList.toggle('on', a.dataset.p === p));
@@ -63,7 +74,7 @@ function renderCard(t) {
 
 $('#boostAll').onclick = async () => {
   const list = TW.filter(t => t.safe);
-  if (!confirm(`O Shiin vai criar um ponto de restauração e aplicar ${list.length} otimizações seguras.\nContinuar?`)) return;
+  if (!await askBox(`O Shiin vai criar um ponto de restauração e aplicar ${list.length} otimizações seguras. Continuar?`)) return;
   const b = $('#boostAll'); b.classList.add('working'); $('.boost-wrap').classList.add('working');
   log('═════════ OTIMIZAÇÃO COMPLETA ═════════');
   for (const t of list) await runTweak(t.id, 'apply');
@@ -90,7 +101,7 @@ async function tick() {
   setGauge($('#gCpu'), s.cpu); setGauge($('#gRam'), ram);
   $('#vCpu').textContent = s.cpu + '%'; $('#vRam').textContent = ram + '%';
   $('#vRamTxt').textContent = `RAM ${fmtGB(s.ramUsed)} / ${fmtGB(s.ramTotal)}`;
-  $('#uName').textContent = s.user; $('#cpuName').textContent = s.cpuName; $('#cores').textContent = s.cores + ' threads';
+  $('#cpuName').textContent = s.cpuName; $('#cores').textContent = s.cores + ' threads';
   const h = Math.floor(s.uptime / 3600), m = Math.floor(s.uptime % 3600 / 60); $('#uptime').textContent = `Ligado há ${h}h ${m}min`;
   hist.push(s.cpu); hist.shift(); spark();
   window.myHost = s.host;
@@ -103,3 +114,12 @@ async function loadDisks() {
   requestAnimationFrame(() => $$('#diskList .bar i').forEach(i => i.style.width = i.dataset.w + '%'));
 }
 loadDisks();
+
+// ───────── Conta ─────────
+document.addEventListener('shiin-auth', e => {
+  const u = e.detail;
+  $('#uName').textContent = u.nick; $('#meNick').textContent = u.nick; $('#meEmail').textContent = u.email;
+  $('#navDono').hidden = u.role !== 'admin';
+  window.dispatchEvent(new Event('resize'));
+});
+$('#logoutBtn').onclick = async () => { if (await askBox('Sair da conta? O acesso remoto deste PC para até você entrar de novo.')) await ShiinAuth.logout(); };

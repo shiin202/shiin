@@ -1,4 +1,5 @@
-const { app, BrowserWindow, ipcMain, desktopCapturer, screen, shell, dialog, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, desktopCapturer, screen, shell, dialog, Notification, Tray, Menu, nativeImage } = require('electron');
+const crypto = require('crypto');
 const { spawn, execSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -8,10 +9,14 @@ const tweaks = require('./tweaks');
 app.setName('Shiin');
 if (process.platform === 'win32') app.setAppUserModelId('com.shiin.app');
 
-let win, overlay, inputProc;
+let win, overlay, inputProc, tray, quitting = false;
+const startHidden = process.argv.includes('--minimizado');
 const dataDir = path.join(app.getPath('appData'), 'Shiin');
 const stateFile = path.join(dataDir, 'aplicados.json');
 fs.mkdirSync(dataDir, { recursive: true });
+const cfgFile = path.join(dataDir, 'config.json');
+const readCfg = () => { try { return JSON.parse(fs.readFileSync(cfgFile, 'utf8')); } catch { return {}; } };
+const writeCfg = c => fs.writeFileSync(cfgFile, JSON.stringify(c, null, 2));
 
 // ───────── Administrador ─────────
 function isAdmin() {
@@ -71,7 +76,8 @@ function createWindow() {
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
   });
   win.loadFile(path.join(__dirname, 'index.html'));
-  win.once('ready-to-show', () => win.show());
+  win.once('ready-to-show', () => { if (!startHidden) win.show(); });
+  win.on('close', e => { if (!quitting && readCfg().unattended) { e.preventDefault(); win.hide(); trayTip(); } });
   win.on('closed', () => { win = null; app.quit(); });
 }
 
@@ -80,10 +86,13 @@ app.whenReady().then(() => {
     relaunchAsAdmin();
     return app.quit();
   }
+  if (!app.requestSingleInstanceLock()) return app.quit();
+  app.on('second-instance', () => showWin());
   createWindow();
+  createTray();
 });
 app.on('window-all-closed', () => app.quit());
-app.on('before-quit', () => { try { inputProc && inputProc.kill(); } catch {} });
+app.on('before-quit', () => { quitting = true; try { inputProc && inputProc.kill(); } catch {} });
 
 // ───────── IPC: janela ─────────
 ipcMain.on('win', (_, a) => {
@@ -255,3 +264,50 @@ ipcMain.handle('update:install', () => {
   return true;
 });
 app.whenReady().then(() => { setTimeout(() => checkUpdate(false), 8000); setInterval(() => checkUpdate(false), 3 * 60 * 60 * 1000); });
+
+
+// ═════════ Bandeja + acesso sem supervisão ═════════
+function showWin() { if (!win) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); }
+let tipShown = false;
+function trayTip() { if (tipShown || !tray) return; tipShown = true; try { tray.displayBalloon({ title: 'Shiin', content: 'O Shiin continua aberto aqui na bandeja, pronto para acesso remoto.' }); } catch {} }
+function createTray() {
+  try {
+    tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'icon.png')).resize({ width: 16, height: 16 }));
+    tray.setToolTip('Shiin');
+    tray.setContextMenu(Menu.buildFromTemplate([
+      { label: 'Abrir o Shiin', click: showWin },
+      { type: 'separator' },
+      { label: 'Sair', click: () => { quitting = true; app.quit(); } }
+    ]));
+    tray.on('click', showWin);
+  } catch {}
+}
+
+const hashPass = (pass, salt) => crypto.scryptSync(String(pass), salt, 32).toString('hex');
+const hasTask = () => { try { execSync('schtasks /Query /TN "Shiin"', { stdio: 'ignore' }); return true; } catch { return false; } };
+ipcMain.handle('unatt:get', () => { const c = readCfg(); return { enabled: !!c.unattended, hasPass: !!c.hash, autostart: process.platform === 'win32' ? hasTask() : false }; });
+ipcMain.handle('unatt:set', (_, enabled, pass) => {
+  const c = readCfg();
+  if (pass) { if (String(pass).length < 6) return { ok: false, msg: 'A senha precisa ter pelo menos 6 caracteres.' }; c.salt = crypto.randomBytes(16).toString('hex'); c.hash = hashPass(pass, c.salt); }
+  if (enabled && !c.hash) return { ok: false, msg: 'Crie uma senha antes de ligar.' };
+  c.unattended = !!enabled; writeCfg(c); return { ok: true };
+});
+const fails = { n: 0, until: 0 };
+ipcMain.handle('unatt:check', (_, pass) => {
+  const c = readCfg();
+  if (!c.unattended || !c.hash) return { ok: false, why: 'desligado' };
+  if (Date.now() < fails.until) return { ok: false, why: 'bloqueado' };
+  const a = Buffer.from(hashPass(pass || '', c.salt), 'hex'), b = Buffer.from(c.hash, 'hex');
+  if (a.length === b.length && crypto.timingSafeEqual(a, b)) { fails.n = 0; return { ok: true }; }
+  if (++fails.n >= 5) { fails.n = 0; fails.until = Date.now() + 5 * 60 * 1000; }
+  return { ok: false, why: 'senha' };
+});
+ipcMain.handle('autostart:set', async (_, on) => {
+  const c = readCfg();
+  const exe = process.execPath.replace(/"/g, '');
+  const r = await runPS(on ? `$ErrorActionPreference='Stop'; try { $a = New-ScheduledTaskAction -Execute '${exe.replace(/'/g, "''")}' -Argument '--minimizado'; $t = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME; $p = New-ScheduledTaskPrincipal -UserId $env:USERNAME -RunLevel Highest -LogonType Interactive; $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds 0); Register-ScheduledTask -TaskName 'Shiin' -Action $a -Trigger $t -Principal $p -Settings $s -Force | Out-Null; Write-Output OK } catch { Write-Output $_.Exception.Message }` : `Unregister-ScheduledTask -TaskName 'Shiin' -Confirm:$false -ErrorAction SilentlyContinue; Write-Output OK`);
+  const ok = /OK/.test(r.out);
+  if (ok) { c.autostart = !!on; writeCfg(c); }
+  return { ok, msg: ok ? '' : r.out.slice(0, 200) };
+});
+ipcMain.on('app:show', () => showWin());

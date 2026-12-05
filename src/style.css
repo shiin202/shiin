@@ -173,3 +173,21 @@ button:disabled{opacity:.4;pointer-events:none}
   background:rgba(14,18,40,.95);border:1px solid rgba(0,240,255,.4);box-shadow:var(--glow);animation:tin .4s}
 .upd-pill .bar{width:140px}
 #updNotes{white-space:pre-wrap;max-height:140px;overflow:auto;text-align:left;margin-top:10px}
+
+.passin{width:100%;margin-top:10px;background:rgba(0,0,0,.35);border:1px solid var(--line);border-radius:12px;padding:12px 16px;color:#fff;font-size:14px;outline:none}
+.passin:focus{border-color:var(--c1);box-shadow:var(--glow)}
+.unatt{border-color:rgba(166,77,255,.35)}
+.side .me{display:flex;flex-direction:column;gap:2px;padding:12px;border-radius:14px;background:rgba(0,240,255,.06);border:1px solid var(--line);margin-bottom:4px}
+.side .me b{font-size:14px}.side .me small{font-size:11px;color:var(--mut);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.side .me button{margin-top:8px}
+.modal .mbox p{color:var(--txt);font-size:14px;line-height:1.5;margin:12px 0 4px}
+.newcode{display:flex;align-items:center;gap:12px;margin-top:14px;padding:14px;border-radius:14px;background:rgba(45,255,154,.08);border:1px solid rgba(45,255,154,.4)}
+.newcode span{flex:1;font:800 20px 'Cascadia Code',Consolas,monospace;letter-spacing:2px;color:var(--ok);user-select:text}
+.stats{display:flex;gap:12px}.stats div{flex:1;text-align:center;padding:14px;border-radius:14px;background:rgba(255,255,255,.04);border:1px solid var(--line)}
+.stats b{display:block;font-size:30px;font-weight:800;background:linear-gradient(90deg,var(--c1),var(--c2));-webkit-background-clip:text;color:transparent}
+.stats span{font-size:11px;color:var(--mut);letter-spacing:1px}
+.tbl .tr{display:grid;grid-template-columns:1.1fr 1.5fr .9fr 1.1fr .9fr;gap:10px;align-items:center;padding:10px 6px;border-bottom:1px solid var(--line);font-size:13px}
+.tbl .tr span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tbl .th{font-size:10.5px;letter-spacing:1.5px;text-transform:uppercase;color:var(--mut)}
+.tbl .good{color:var(--ok)}.tbl .bad{color:var(--c3)}.tbl .mut{color:var(--mut)}
+.tbl .mono{font-family:'Cascadia Code',Consolas,monospace;letter-spacing:1px}

@@ -5,7 +5,7 @@ const CHUNK = 64 * 1024;
 const fmtId = id => id.replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3');
 const genId = () => String(Math.floor(100000000 + Math.random() * 899999999));
 
-let peer, myId = localStorage.shiinId || genId();
+let peer, myId = localStorage.shiinId || genId(), idRetries = 0;
 let host = null;    // sessão em que MEU PC está sendo acessado
 let view = null;    // sessão em que EU estou acessando outro PC
 
@@ -15,10 +15,14 @@ function startPeer() {
   localStorage.shiinId = myId;
   $('#myId').textContent = fmtId(myId);
   peer = new Peer(PREFIX + myId, { config: ICE, debug: 1 });
-  peer.on('open', () => netState('on', 'Online — pronto para conexões'));
+  peer.on('open', () => { idRetries = 0; localStorage.shiinIdOk = '1'; netState('on', 'Online — pronto para conexões'); });
   peer.on('disconnected', () => { netState('', 'Reconectando…'); setTimeout(() => !peer.destroyed && peer.reconnect(), 2000); });
   peer.on('error', err => {
-    if (err.type === 'unavailable-id') { peer.destroy(); myId = genId(); return startPeer(); }
+    if (err.type === 'unavailable-id') { // o servidor ainda segura o ID da sessão anterior: espera e tenta o MESMO ID
+      peer.destroy(); netState('', 'Recuperando seu ID…'); idRetries++;
+      if (!localStorage.shiinIdOk && idRetries > 3) { myId = genId(); idRetries = 0; }
+      return setTimeout(startPeer, 5000);
+    }
     if (err.type === 'peer-unavailable') { $('#connMsg').textContent = 'ID não encontrado ou o PC está offline.'; toast('Esse ID não está online.', 'err'); $('#connectBtn').disabled = false; return; }
     if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(err.type)) { netState('off', 'Sem internet — tentando de novo…'); setTimeout(() => { if (peer.destroyed || peer.disconnected) { peer.destroy(); startPeer(); } }, 4000); }
     console.warn(err);
@@ -32,7 +36,8 @@ function startPeer() {
     } else call.close();
   });
 }
-startPeer();
+ShiinAuth.onReady.push(() => { if (!peer || peer.destroyed) startPeer(); });
+ShiinAuth.onLock.push(() => { try { endHost('Sessão encerrada.'); } catch {} try { closeView(); } catch {} try { peer && peer.destroy(); } catch {} netState('off', 'Faça login para usar'); });
 $('#copyId').onclick = () => { shiin.copy(myId); toast('ID copiado!', 'ok'); };
 
 // ═════════ LADO DE QUEM É ACESSADO (host) ═════════
@@ -40,7 +45,14 @@ function onIncoming(conn) {
   conn.on('data', d => {
     if (d.t === 'hello') {
       if (host || $('#reqModal').hidden === false) { conn.send({ t: 'busy' }); return setTimeout(() => conn.close(), 500); }
-      askPermission(conn, d.name || 'Alguém');
+      const name = String(d.name || 'Alguém').slice(0, 40);
+      if (d.pass) {
+        shiin.unattCheck(String(d.pass)).then(r => {
+          if (r.ok) return acceptHost(conn, name, true);
+          conn.send({ t: 'rejected', why: r.why === 'bloqueado' ? 'Muitas tentativas. Espere 5 minutos.' : r.why === 'desligado' ? 'Acesso sem supervisão está desligado nesse PC.' : 'Senha incorreta.' });
+          setTimeout(() => conn.close(), 500);
+        });
+      } else askPermission(conn, name);
     } else if (host && host.conn === conn) hostData(d);
   });
   conn.on('close', () => { if (host && host.conn === conn) endHost('O outro PC desconectou.'); });
@@ -62,7 +74,7 @@ function askPermission(conn, name) {
   $('#reqNo').onclick = () => decide(false);
 }
 
-async function acceptHost(conn, name) {
+async function acceptHost(conn, name, unattended) {
   try {
     const src = await shiin.screenSource();
     const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: src.id, maxWidth: src.width, maxHeight: src.height, maxFrameRate: 60 } } });
@@ -72,7 +84,9 @@ async function acceptHost(conn, name) {
     call.on('close', () => host && endHost());
     // mais qualidade/fluidez
     setTimeout(() => { try { call.peerConnection.getSenders().forEach(s => { if (s.track && s.track.kind === 'video') { const p = s.getParameters(); p.encodings = p.encodings && p.encodings.length ? p.encodings : [{}]; p.encodings[0].maxBitrate = 10_000_000; p.encodings[0].maxFramerate = 60; p.degradationPreference = 'maintain-framerate'; s.setParameters(p).catch(() => {}); } }); } catch {} }, 1500);
-    conn.send({ t: 'accepted', name: window.myHost || 'PC', control: $('#allowCtl').checked });
+    conn.send({ t: 'accepted', name: window.myHost || 'PC', control: $('#allowCtl').checked, w: src.width, h: src.height });
+    conn.send({ t: 'tweaks', list: (typeof TW !== 'undefined' ? TW : []).map(t => ({ id: t.id, cat: t.cat, title: t.title, desc: t.desc, safe: t.safe, hasUndo: t.hasUndo, applied: t.applied })) });
+    if (unattended) log(`🔐 Acesso sem supervisão: ${name} entrou com a senha`);
     shiin.overlay({ name });
     $('#hostPanel').hidden = false; $('#hostWho').textContent = name;
     $('#tbStatus').textContent = `${name} conectado`;
@@ -93,11 +107,27 @@ function hostData(d) {
     case 'w': if ($('#allowCtl').checked) shiin.input(`W ${d.d}`); break;
     case 'k': if ($('#allowCtl').checked) shiin.input(`K ${d.vk} ${d.up ? 'u' : 'd'} ${d.e ? 'e' : 'n'}`); break;
     case 'txt': if ($('#allowCtl').checked && d.s) shiin.input('T ' + btoa(unescape(encodeURIComponent(String(d.s).slice(0, 64))))); break;
+    case 'rm': if ($('#allowCtl').checked) shiin.input(`R ${Math.round(d.dx)} ${Math.round(d.dy)}`); break;
+    case 'q': setQuality(d.bitrate, d.scale, d.fps); break;
+    case 'tweak': if ($('#allowCtl').checked && typeof runTweak === 'function') remoteTweak(d.id, d.mode); break;
     case 'ping': host.conn.send({ t: 'pong', ts: d.ts }); break;
     case 'bye': endHost('A sessão foi encerrada.'); break;
     default: fileData(d);
   }
 }
+
+function setQuality(bitrate, scale, fps) {
+  if (!host) return;
+  try { host.call.peerConnection.getSenders().forEach(s => { if (s.track && s.track.kind === 'video') { const p = s.getParameters(); p.encodings = p.encodings && p.encodings.length ? p.encodings : [{}];
+    p.encodings[0].maxBitrate = Math.min(20e6, Math.max(3e5, +bitrate || 4e6)); p.encodings[0].scaleResolutionDownBy = Math.min(4, Math.max(1, +scale || 1)); p.encodings[0].maxFramerate = Math.min(60, Math.max(10, +fps || 30)); s.setParameters(p).catch(() => {}); } }); } catch {}
+}
+async function remoteTweak(id, mode) {
+  const h = host; if (!h) return;
+  const r = await runTweak(id, mode === 'undo' ? 'undo' : 'apply');
+  const t = TW.find(x => x.id === id);
+  try { h.conn.send({ t: 'tdone', id, ok: r && r.ok, applied: t ? t.applied : false }); } catch {}
+}
+shiin.onLog(d => { if (host && host.conn.open) try { host.conn.send({ t: 'tlog', line: d.line }); } catch {} });
 
 function endHost(msg) {
   if (!host) return;
@@ -131,10 +161,11 @@ function connect() {
   const conn = peer.connect(PREFIX + id, { reliable: true });
   view = { conn, id, control: true };
   const giveUp = setTimeout(() => { if (view && !view.accepted) { closeView(); $('#connMsg').textContent = 'Sem resposta.'; } }, 40000);
-  conn.on('open', () => conn.send({ t: 'hello', name: window.myHost || 'PC' }));
+  conn.on('open', () => conn.send({ t: 'hello', name: (ShiinAuth.user && ShiinAuth.user.nick) || window.myHost || 'PC', pass: $('#remotePass').value || undefined, client: 'pc' }));
   conn.on('data', d => {
     if (d.t === 'accepted') { clearTimeout(giveUp); view.accepted = true; view.control = d.control; openViewer(d.name); localStorage.shiinRecent = JSON.stringify([id, ...recent().filter(x => x !== id)].slice(0, 5)); drawRecent(); }
-    else if (d.t === 'rejected') { clearTimeout(giveUp); toast('O outro PC recusou o acesso.', 'err'); $('#connMsg').textContent = 'Acesso recusado.'; closeView(true); }
+    else if (d.t === 'rejected') { clearTimeout(giveUp); toast(d.why || 'O outro PC recusou o acesso.', 'err'); $('#connMsg').textContent = d.why || 'Acesso recusado.'; closeView(true); }
+    else if (d.t === 'tweaks' || d.t === 'tlog' || d.t === 'tdone') { /* usado pelo app do celular */ }
     else if (d.t === 'busy') { clearTimeout(giveUp); toast('Esse PC já está em outra sessão.', 'err'); closeView(true); }
     else if (d.t === 'control') { view.control = d.on; toast(d.on ? 'Controle liberado' : 'O outro PC deixou só visualização'); }
     else if (d.t === 'pong') $('#vPing').textContent = `${Math.round(performance.now() - d.ts)} ms`;
@@ -255,3 +286,28 @@ function fileData(d) {
     r.p.then(() => shiin.fileClose(d.id)).then(() => { xferProg(d.id, 100); toast(`📥 Recebido: ${r.name}`, 'ok'); });
   }
 }
+
+
+// ═════════ Configuração: acesso sem supervisão ═════════
+(async () => {
+  const st = await shiin.unattGet();
+  $('#unattOn').checked = st.enabled; $('#autoOn').checked = st.autostart;
+  $('#unattPassInfo').textContent = st.hasPass ? 'Senha criada ✔' : 'Nenhuma senha criada ainda';
+  $('#unattSave').onclick = async () => {
+    const p = $('#unattPass').value;
+    if (!p) return toast('Digite a nova senha.', 'err');
+    const r = await shiin.unattSet($('#unattOn').checked, p);
+    if (!r.ok) return toast(r.msg, 'err');
+    $('#unattPass').value = ''; $('#unattPassInfo').textContent = 'Senha criada ✔'; toast('Senha salva!', 'ok');
+  };
+  $('#unattOn').onchange = async e => {
+    const r = await shiin.unattSet(e.target.checked);
+    if (!r.ok) { e.target.checked = false; return toast(r.msg, 'err'); }
+    toast(e.target.checked ? 'Acesso sem supervisão LIGADO. Fechar a janela agora deixa o Shiin na bandeja.' : 'Acesso sem supervisão desligado.', e.target.checked ? 'ok' : '');
+    if (e.target.checked && !$('#autoOn').checked) toast('Dica: ligue também "Iniciar com o Windows".');
+  };
+  $('#autoOn').onchange = async e => {
+    const r = await shiin.autostartSet(e.target.checked);
+    if (!r.ok) { e.target.checked = !e.target.checked; toast('Não deu: ' + r.msg, 'err'); } else toast(e.target.checked ? 'O Shiin vai abrir escondido quando o Windows ligar.' : 'Não inicia mais com o Windows.', 'ok');
+  };
+})();

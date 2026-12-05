@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <title>Shiin</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="auth.css">
 </head>
 <body>
 <canvas id="bg"></canvas>
@@ -28,7 +29,9 @@
   <a data-p="input"><i>⌖</i><span>Input Lag</span></a>
   <a data-p="rede"><i>📡</i><span>Rede & Ping</span></a>
   <a data-p="remoto"><i>⧉</i><span>Acesso Remoto</span></a>
+  <a data-p="dono" id="navDono" hidden><i>👑</i><span>Painel do Dono</span></a>
   <div class="side-foot">
+    <div class="me"><b id="meNick">—</b><small id="meEmail"></small><button class="ghost sm" id="logoutBtn">Sair da conta</button></div>
     <button class="ghost upd-btn" id="updBtn">⟳ Procurar atualização</button>
     <button class="ghost" onclick="shiin.openRestore()">🛡️ Restaurar sistema</button>
     <div class="ver" id="verTxt">v—</div>
@@ -77,10 +80,23 @@
       <div class="card">
         <h3>Acessar outro PC</h3>
         <input id="remoteId" class="idin" placeholder="Digite o ID" maxlength="11" inputmode="numeric">
+        <input id="remotePass" class="passin" type="password" placeholder="Senha (só para acesso sem supervisão)" autocomplete="off">
         <button class="primary wide" id="connectBtn">Conectar ⧉</button>
         <p class="muted" id="connMsg"></p>
         <div id="recent"></div>
       </div>
+    </div>
+    <div class="card unatt">
+      <h3>🔐 Acesso sem supervisão — controlar este PC de qualquer lugar</h3>
+      <p class="muted" style="margin-top:0">Com isso ligado, quem tiver o seu ID <b>e</b> a senha entra sem ninguém clicar em Aceitar (pelo PC ou pelo app do celular). Mesmo assim aparece o aviso rosa na tela enquanto alguém estiver conectado.</p>
+      <div class="row">
+        <input id="unattPass" class="passin" type="password" placeholder="Nova senha (mín. 6 caracteres)" autocomplete="new-password" style="flex:1;margin:0">
+        <button class="primary" id="unattSave">Salvar senha</button>
+        <span class="muted" id="unattPassInfo" style="margin:0"></span>
+      </div>
+      <label class="sw"><input type="checkbox" id="unattOn"><span></span>Ligar acesso sem supervisão</label>
+      <label class="sw"><input type="checkbox" id="autoOn"><span></span>Iniciar com o Windows (escondido na bandeja, como administrador)</label>
+      <p class="muted">O PC precisa estar ligado, com internet e sem estar em suspensão.</p>
     </div>
     <div class="card" id="hostPanel" hidden>
       <h3>🔴 Sessão ativa no seu PC</h3>
@@ -88,6 +104,26 @@
       <div class="row"><button class="ghost" id="hostSend">📤 Enviar arquivos</button><button class="ghost" onclick="shiin.showFolder()">📂 Recebidos</button><button class="danger" id="hostEnd">Encerrar</button></div>
     </div>
     <div class="card"><h3>Transferências</h3><div id="xfers" class="xfers"><p class="muted">Nenhuma ainda. Arquivos recebidos vão para Downloads › Shiin Recebidos.</p></div></div>
+  </section>
+
+  <!-- PAINEL DO DONO -->
+  <section class="page" id="p-dono">
+    <div class="ph"><h2>Painel do Dono</h2><p>Gere códigos de acesso, veja quem usa o Shiin e bloqueie quando precisar.</p></div>
+    <div class="grid2">
+      <div class="card">
+        <h3>Novo código de acesso</h3>
+        <input id="codeNote" class="passin" placeholder="Para quem é? (opcional, ex.: Sales)" maxlength="40">
+        <button class="primary wide" id="newCode">GERAR CÓDIGO</button>
+        <div class="newcode" id="newCodeBox" hidden><span id="newCodeTxt"></span><button class="ghost sm" id="copyCode">Copiar</button></div>
+        <p class="muted">Cada código vale para uma conta. Depois de usado, a pessoa fica liberada até você bloquear.</p>
+      </div>
+      <div class="card">
+        <h3>Resumo</h3>
+        <div class="stats"><div><b id="stUsers">0</b><span>contas</span></div><div><b id="stBlocked">0</b><span>bloqueadas</span></div><div><b id="stFree">0</b><span>códigos livres</span></div></div>
+      </div>
+    </div>
+    <div class="card"><h3>Contas</h3><div id="userList" class="tbl"><p class="muted">Carregando…</p></div></div>
+    <div class="card"><h3>Códigos</h3><div id="codeList" class="tbl"><p class="muted">Carregando…</p></div></div>
   </section>
 </main>
 
@@ -136,10 +172,16 @@
 
 <div id="toasts"></div>
 
-<script src="../node_modules/peerjs/dist/peerjs.min.js"></script>
+<script src="vendor/firebase-app-compat.js"></script>
+<script src="vendor/firebase-auth-compat.js"></script>
+<script src="vendor/firebase-firestore-compat.js"></script>
+<script src="firebase-config.js"></script>
+<script src="auth.js"></script>
+<script src="vendor/peerjs.min.js"></script>
 <script src="fx.js"></script>
 <script src="renderer.js"></script>
 <script src="remote.js"></script>
 <script src="update.js"></script>
+<script src="dono.js"></script>
 </body>
 </html>

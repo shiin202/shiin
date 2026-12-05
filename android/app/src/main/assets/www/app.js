@@ -1,0 +1,381 @@
+// ═════════ Shiin Remote — app Android ═════════
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const PREFIX = 'shiin-v1-';
+const ICE = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }] };
+const CHUNK = 64 * 1024;
+const APP_UPDATE_URL = 'https://raw.githubusercontent.com/shiin202/shiin/refs/heads/android/version.json';
+const A = window.Android || { getVersion: () => 'web', openUrl: u => open(u), session() {}, fileOpen: () => '', fileChunk: () => true, fileClose: () => '' };
+const fmtId = id => id.replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3');
+const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => localStorage.setItem(k, JSON.stringify(v)) };
+
+function toast(m, type = '') { const t = document.createElement('div'); t.className = 'toast ' + type; t.textContent = m; $('#toasts').appendChild(t); setTimeout(() => t.remove(), 3800); }
+function ask(text) { return new Promise(r => { $('#askTxt').textContent = text; $('#ask').hidden = false; $('#askYes').onclick = () => { $('#ask').hidden = true; r(true); }; $('#askNo').onclick = () => { $('#ask').hidden = true; r(false); }; }); }
+
+// ───────── Fundo animado (para durante a sessão) ─────────
+(() => {
+  const c = $('#bg'), x = c.getContext('2d'); let W, H, pts = [];
+  const rs = () => { W = c.width = innerWidth; H = c.height = innerHeight; pts = Array.from({ length: 40 }, () => ({ x: Math.random() * W, y: Math.random() * H, vx: (Math.random() - .5) * .4, vy: (Math.random() - .5) * .4 })); };
+  addEventListener('resize', rs); rs();
+  (function loop() {
+    if (!$('#session').hidden) return setTimeout(loop, 500);
+    x.clearRect(0, 0, W, H);
+    for (const p of pts) { p.x += p.vx; p.y += p.vy; if (p.x < 0 || p.x > W) p.vx *= -1; if (p.y < 0 || p.y > H) p.vy *= -1; x.fillStyle = 'rgba(160,220,255,.6)'; x.fillRect(p.x, p.y, 2, 2); }
+    for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) { const a = pts[i], b = pts[j], d = (a.x - b.x) ** 2 + (a.y - b.y) ** 2; if (d < 12000) { x.strokeStyle = `rgba(140,90,255,${.25 * (1 - d / 12000)})`; x.beginPath(); x.moveTo(a.x, a.y); x.lineTo(b.x, b.y); x.stroke(); } }
+    requestAnimationFrame(loop);
+  })();
+})();
+
+// ───────── Início ─────────
+$('#ver').textContent = 'Shiin Remote v' + A.getVersion();
+$('#id').oninput = e => { const v = e.target.value.replace(/\D/g, '').slice(0, 9); e.target.value = fmtId(v).trim(); };
+$('#go').onclick = () => connect($('#id').value.replace(/\D/g, ''), $('#pass').value);
+
+function drawSaved() {
+  const list = store.get('pcs', []);
+  $('#savedCard').hidden = !list.length;
+  $('#saved').innerHTML = '';
+  list.forEach((pc, i) => {
+    const el = document.createElement('div'); el.className = 'pc';
+    el.innerHTML = `<div class="n"><b></b><small>${fmtId(pc.id)}${pc.pass ? ' • 🔐' : ''}</small></div><button class="c">Conectar</button><button class="x">✕</button>`;
+    el.querySelector('b').textContent = pc.name || 'PC';
+    el.querySelector('.c').onclick = () => connect(pc.id, pc.pass || '');
+    el.querySelector('.x').onclick = async () => { if (await ask(`Remover ${pc.name || fmtId(pc.id)} da lista?`)) { list.splice(i, 1); store.set('pcs', list); drawSaved(); } };
+    $('#saved').appendChild(el);
+  });
+}
+drawSaved();
+function savePc(id, name, pass) {
+  if (!$('#remember').checked) return;
+  const list = store.get('pcs', []).filter(p => p.id !== id);
+  list.unshift({ id, name, pass: pass || '' }); store.set('pcs', list.slice(0, 10)); drawSaved();
+}
+
+// atualização do app
+fetch(APP_UPDATE_URL + '?t=' + Date.now()).then(r => r.ok ? r.json() : null).then(v => {
+  if (!v || !v.version) return;
+  const cur = A.getVersion().split('.').map(Number), nv = String(v.version).split('.').map(Number);
+  const newer = nv.some((n, i) => { for (let j = 0; j < i; j++) if (nv[j] !== (cur[j] || 0)) return false; return n > (cur[i] || 0); });
+  if (newer) { $('#updBanner').hidden = false; $('#updGo').onclick = () => A.openUrl(v.apk); }
+}).catch(() => {});
+
+// ───────── Conexão com o servidor de IDs ─────────
+let peer, sess = null;
+function net(cls, txt) { $('#net').className = 'net ' + cls; $('#net span').textContent = txt; }
+function startPeer() {
+  const myId = store.get('peerId', null) || ('m' + Math.random().toString(36).slice(2, 14));
+  store.set('peerId', myId);
+  peer = new Peer(PREFIX + myId, { config: ICE, debug: 1 });
+  peer.on('open', () => net('on', 'Online'));
+  peer.on('disconnected', () => { net('', 'Reconectando…'); setTimeout(() => !peer.destroyed && peer.reconnect(), 2000); });
+  peer.on('error', err => {
+    if (err.type === 'unavailable-id') { store.set('peerId', null); peer.destroy(); return setTimeout(startPeer, 1000); }
+    if (err.type === 'peer-unavailable') { $('#msg').textContent = 'Esse PC está desligado, sem internet ou com o Shiin fechado.'; endSession(true); return; }
+    if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(err.type)) { net('off', 'Sem internet — tentando de novo…'); setTimeout(() => { if (peer.destroyed || peer.disconnected) { try { peer.destroy(); } catch {} startPeer(); } }, 4000); }
+  });
+  peer.on('call', call => {
+    if (!sess || call.peer !== sess.conn.peer) return call.close();
+    call.answer(); sess.call = call;
+    call.on('stream', s => { const v = $('#video'); v.srcObject = s; v.onloadedmetadata = () => { $('#wait').hidden = true; layout(); }; });
+    call.on('close', () => sess && endSession(true, 'A transmissão foi encerrada.'));
+  });
+}
+ShiinAuth.onReady.push(u => { if (!peer || peer.destroyed) startPeer(); });
+document.addEventListener('shiin-auth', e => { $('#nick').textContent = e.detail.nick; });
+ShiinAuth.onLock.push(() => { endSession(false); try { peer && peer.destroy(); } catch {} net('off', 'Faça login'); });
+$('#logout').onclick = async () => { if (await ask('Sair da sua conta neste celular?')) ShiinAuth.logout(); };
+
+function connect(id, pass) {
+  if (id.length !== 9) return toast('O ID tem 9 números.', 'err');
+  if (sess) return;
+  if (!peer || !peer.open) return toast('Ainda conectando à internet… tente em instantes.', 'err');
+  $('#msg').textContent = '';
+  const conn = peer.connect(PREFIX + id, { reliable: true });
+  sess = { conn, id, pass, control: true, accepted: false, tweaks: [], downs: new Set() };
+  openSession();
+  $('#waitTxt').textContent = pass ? 'Entrando com a senha…' : 'Esperando alguém no PC tocar em Aceitar…';
+  const giveUp = setTimeout(() => { if (sess && !sess.accepted) endSession(true, 'O PC não respondeu.'); }, 40000);
+  conn.on('open', () => conn.send({ t: 'hello', name: (ShiinAuth.user && ShiinAuth.user.nick ? ShiinAuth.user.nick + ' (celular)' : 'Celular'), pass: pass || undefined, client: 'android' }));
+  conn.on('data', d => onData(d, giveUp));
+  conn.on('close', () => sess && sess.conn === conn && endSession(true, 'Conexão encerrada.'));
+  conn.on('error', () => endSession(true, 'Falha na conexão.'));
+}
+
+function onData(d, giveUp) {
+  if (!sess) return;
+  switch (d.t) {
+    case 'accepted':
+      clearTimeout(giveUp); sess.accepted = true; sess.control = d.control; sess.name = d.name;
+      $('#sName').textContent = d.name; $('#waitTxt').textContent = 'Recebendo a tela…';
+      savePc(sess.id, d.name, sess.pass);
+      sess.pinger = setInterval(() => send({ t: 'ping', ts: performance.now() }), 2000);
+      autoQuality();
+      break;
+    case 'rejected': clearTimeout(giveUp); endSession(true, d.why || 'O PC recusou o acesso.'); break;
+    case 'busy': clearTimeout(giveUp); endSession(true, 'Esse PC já está em outra sessão.'); break;
+    case 'control': sess.control = d.on; toast(d.on ? 'Controle liberado' : 'O PC deixou só visualização'); break;
+    case 'pong': $('#ping').textContent = Math.round(performance.now() - d.ts) + ' ms'; break;
+    case 'bye': endSession(true, 'O PC encerrou a sessão.'); break;
+    case 'tweaks': sess.tweaks = d.list || []; drawTweaks(); break;
+    case 'tlog': { const l = $('#optLog'); l.textContent += d.line + '\n'; l.scrollTop = l.scrollHeight; break; }
+    case 'tdone': { const t = sess.tweaks.find(x => x.id === d.id); if (t) t.applied = d.applied; drawTweaks(); if (sess.waitT) { sess.waitT(); sess.waitT = null; } break; }
+    default: fileData(d);
+  }
+}
+const send = m => { try { if (sess && sess.conn.open) sess.conn.send(m); } catch {} };
+const can = () => sess && sess.accepted && sess.control;
+
+function openSession() {
+  $('#home').hidden = true; $('#session').hidden = false; $('#wait').hidden = false;
+  $('#tools').hidden = true; $('#keys').hidden = true; $$('.sheet').forEach(s => s.hidden = true);
+  view.z = 1; cur.x = .5; cur.y = .5; A.session(true);
+}
+function endSession(silent, msg) {
+  if (!sess) return;
+  const s = sess; sess = null;
+  clearInterval(s.pinger);
+  s.downs.forEach(k => { try { s.conn.send({ t: 'k', vk: k, e: 0, up: true }); } catch {} });
+  if (!silent) try { s.conn.send({ t: 'bye' }); } catch {}
+  setTimeout(() => { try { s.conn.close(); } catch {} try { s.call && s.call.close(); } catch {} }, 300);
+  $('#video').srcObject = null; $('#session').hidden = true; $('#home').hidden = false; $('#kb').blur();
+  A.session(false);
+  if (msg) { $('#msg').textContent = msg; toast(msg, 'err'); }
+}
+
+// ───────── Imagem: encaixe, zoom e cursor ─────────
+const view = { z: 1, ox: 0, oy: 0, s: 1 };
+const cur = { x: .5, y: .5 };
+function layout() {
+  const v = $('#video'), vw = v.videoWidth || 1920, vh = v.videoHeight || 1080, W = innerWidth, H = innerHeight;
+  v.style.width = vw + 'px'; v.style.height = vh + 'px';
+  const s0 = Math.min(W / vw, H / vh); view.s = s0 * view.z;
+  const dw = vw * view.s, dh = vh * view.s;
+  if (view.z <= 1) { view.ox = (W - dw) / 2; view.oy = (H - dh) / 2; }
+  else { // segue o cursor
+    const cx = view.ox + cur.x * dw, cy = view.oy + cur.y * dh, m = 0.25;
+    if (cx < W * m) view.ox += W * m - cx; if (cx > W * (1 - m)) view.ox -= cx - W * (1 - m);
+    if (cy < H * m) view.oy += H * m - cy; if (cy > H * (1 - m)) view.oy -= cy - H * (1 - m);
+    view.ox = Math.min(0, Math.max(W - dw, view.ox)); view.oy = Math.min(0, Math.max(H - dh, view.oy));
+  }
+  v.style.transform = `translate(${view.ox}px,${view.oy}px) scale(${view.s})`;
+  const dot = $('#cursorDot'); dot.style.left = (view.ox + cur.x * dw) + 'px'; dot.style.top = (view.oy + cur.y * dh) + 'px';
+}
+addEventListener('resize', () => !$('#session').hidden && layout());
+function setZoom(z) { view.z = Math.min(4, Math.max(1, z)); layout(); }
+
+// ───────── Toque: trackpad / toque direto ─────────
+let mode = store.get('mode', 'trackpad');
+const modeName = () => mode === 'trackpad' ? 'Trackpad' : 'Toque direto';
+$('#modeLbl').textContent = modeName();
+let lastSend = 0;
+function sendCursor(force) {
+  const n = performance.now(); if (!force && n - lastSend < 16) return; lastSend = n;
+  if (can()) send({ t: 'm', x: cur.x, y: cur.y });
+  layout();
+}
+function pointToCursor(px, py) {
+  const v = $('#video'), dw = (v.videoWidth || 1920) * view.s, dh = (v.videoHeight || 1080) * view.s;
+  cur.x = Math.min(1, Math.max(0, (px - view.ox) / dw)); cur.y = Math.min(1, Math.max(0, (py - view.oy) / dh));
+}
+const click = (b = 0) => { if (!can()) return; send({ t: 'm', x: cur.x, y: cur.y }); send({ t: 'md', b }); send({ t: 'mu', b }); flashDot(); };
+function flashDot() { const d = $('#cursorDot'); d.classList.add('show'); clearTimeout(flashDot.t); flashDot.t = setTimeout(() => mode === 'touch' && d.classList.remove('show'), 600); }
+
+const g = { n: 0, sx: 0, sy: 0, lx: 0, ly: 0, t: 0, moved: false, drag: false, lp: null, d0: 0, z0: 1, mid: 0, scrollAcc: 0, two: false, pinch: false, scroll: false };
+const stage = $('#stage');
+const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+stage.addEventListener('touchstart', e => {
+  e.preventDefault();
+  closePanels();
+  const t = e.touches;
+  if (t.length === 1) {
+    Object.assign(g, { n: 1, sx: t[0].clientX, sy: t[0].clientY, lx: t[0].clientX, ly: t[0].clientY, t: performance.now(), moved: false, two: false, pinch: false, scroll: false });
+    clearTimeout(g.lp);
+    g.lp = setTimeout(() => {
+      if (g.moved || !can()) return;
+      if (mode === 'trackpad') { g.drag = true; send({ t: 'm', x: cur.x, y: cur.y }); send({ t: 'md', b: 0 }); navigator.vibrate && navigator.vibrate(30); flashDot(); }
+      else { pointToCursor(g.sx, g.sy); click(2); navigator.vibrate && navigator.vibrate(30); g.moved = true; }
+    }, 450);
+  } else if (t.length === 2) {
+    clearTimeout(g.lp);
+    Object.assign(g, { n: 2, two: true, d0: dist(t), z0: view.z, mid: (t[0].clientY + t[1].clientY) / 2, scrollAcc: 0, t2: performance.now(), moved: true });
+  }
+}, { passive: false });
+stage.addEventListener('touchmove', e => {
+  e.preventDefault();
+  const t = e.touches;
+  if (t.length === 1 && !g.two) {
+    const x = t[0].clientX, y = t[0].clientY, dx = x - g.lx, dy = y - g.ly;
+    if (Math.hypot(x - g.sx, y - g.sy) > 8) g.moved = true;
+    g.lx = x; g.ly = y;
+    if (mode === 'trackpad') {
+      if (!g.moved && !g.drag) return;
+      const k = 1.6 / view.z, acc = 1 + Math.min(1.5, Math.hypot(dx, dy) / 25);
+      cur.x = Math.min(1, Math.max(0, cur.x + dx / innerWidth * k * acc));
+      cur.y = Math.min(1, Math.max(0, cur.y + dy / innerHeight * k * acc));
+      $('#cursorDot').classList.add('show'); sendCursor();
+    } else {
+      if (!g.moved) return;
+      if (!g.drag && can()) { pointToCursor(g.sx, g.sy); send({ t: 'm', x: cur.x, y: cur.y }); send({ t: 'md', b: 0 }); g.drag = true; }
+      pointToCursor(x, y); sendCursor();
+    }
+  } else if (t.length === 2) {
+    const d = dist(t), mid = (t[0].clientY + t[1].clientY) / 2;
+    if (!g.scroll && Math.abs(d - g.d0) > 30) g.pinch = true;
+    if (g.pinch) { setZoom(g.z0 * d / g.d0); return; }
+    const dy = mid - g.mid; g.mid = mid;
+    if (Math.abs(dy) > 1) { g.scroll = true; g.scrollAcc += dy; }
+    while (Math.abs(g.scrollAcc) >= 35) { const s = Math.sign(g.scrollAcc); if (can()) send({ t: 'w', d: s * 120 }); g.scrollAcc -= s * 35; }
+  }
+}, { passive: false });
+stage.addEventListener('touchend', e => {
+  e.preventDefault();
+  clearTimeout(g.lp);
+  if (g.two) {
+    if (e.touches.length === 0) {
+      if (!g.pinch && !g.scroll && performance.now() - g.t2 < 300) click(2); // toque com 2 dedos = botão direito
+      g.two = false;
+    }
+    return;
+  }
+  if (g.drag) { if (can()) send({ t: 'mu', b: 0 }); g.drag = false; return; }
+  if (!g.moved && performance.now() - g.t < 350) {
+    if (mode === 'touch') pointToCursor(g.sx, g.sy);
+    click(0);
+  }
+}, { passive: false });
+
+// ───────── Teclado ─────────
+const kb = $('#kb'); let composing = false; const mods = { ctrl: false, alt: false, shift: false };
+const MODVK = { ctrl: 0xA2, alt: 0xA4, shift: 0xA0, win: 91 };
+function key(vk, ext = 0) {
+  if (!can()) return;
+  const act = Object.keys(mods).filter(m => mods[m]);
+  act.forEach(m => send({ t: 'k', vk: MODVK[m], e: 0, up: false }));
+  send({ t: 'k', vk, e: ext, up: false }); send({ t: 'k', vk, e: ext, up: true });
+  act.forEach(m => send({ t: 'k', vk: MODVK[m], e: 0, up: true }));
+  clearMods();
+}
+function clearMods() { Object.keys(mods).forEach(m => mods[m] = false); $$('#keys [data-mod]').forEach(b => b.classList.remove('on')); }
+function sendText(s) {
+  if (!can() || !s) return;
+  if (Object.values(mods).some(Boolean) && s.length === 1) { // Ctrl+letra etc.
+    const c = s.toUpperCase().charCodeAt(0);
+    if ((c >= 65 && c <= 90) || (c >= 48 && c <= 57)) return key(c);
+  }
+  send({ t: 'txt', s });
+}
+const resetKb = () => { kb.value = '··'; kb.setSelectionRange(2, 2); };
+kb.addEventListener('compositionstart', () => composing = true);
+kb.addEventListener('compositionend', e => { composing = false; if (e.data) sendText(e.data); resetKb(); });
+kb.addEventListener('input', e => {
+  if (composing || e.isComposing) return;
+  if (e.inputType === 'insertText' && e.data) sendText(e.data);
+  else if (e.inputType === 'deleteContentBackward') key(8);
+  else if (e.inputType === 'insertLineBreak') key(13);
+  resetKb();
+});
+kb.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); key(13); } });
+function openKb() { $('#keys').hidden = false; resetKb(); kb.focus(); }
+$$('#keys [data-k]').forEach(b => b.onclick = () => { const [vk, ext] = b.dataset.k.split(',').map(Number); key(vk, ext || 0); kb.focus(); });
+$$('#keys [data-mod]').forEach(b => b.onclick = () => { mods[b.dataset.mod] = !mods[b.dataset.mod]; b.classList.toggle('on', mods[b.dataset.mod]); kb.focus(); });
+$$('#keys [data-combo]').forEach(b => b.onclick = () => {
+  const [m, vk] = b.dataset.combo.split('+'); if (!can()) return;
+  send({ t: 'k', vk: MODVK[m], e: m === 'win' ? 1 : 0, up: false }); send({ t: 'k', vk: +vk, e: 0, up: false }); send({ t: 'k', vk: +vk, e: 0, up: true }); send({ t: 'k', vk: MODVK[m], e: m === 'win' ? 1 : 0, up: true });
+});
+
+// ───────── Ferramentas ─────────
+$('#fab').onclick = () => { $('#tools').hidden = !$('#tools').hidden; };
+function closePanels() { $('#tools').hidden = true; $$('.sheet').forEach(s => s.hidden = true); }
+function openSheet(id) { closePanels(); $(id).hidden = false; }
+$$('#tools button').forEach(b => b.onclick = async () => {
+  const a = b.dataset.a; $('#tools').hidden = true;
+  if (a === 'kb') openKb();
+  if (a === 'mode') { mode = mode === 'trackpad' ? 'touch' : 'trackpad'; store.set('mode', mode); $('#modeLbl').textContent = modeName(); toast('Modo: ' + modeName()); $('#cursorDot').classList.toggle('show', mode === 'trackpad'); }
+  if (a === 'zoomin') setZoom(view.z * 1.5);
+  if (a === 'zoomout') setZoom(view.z / 1.5);
+  if (a === 'opt') openSheet('#optSheet');
+  if (a === 'files') openSheet('#fileSheet');
+  if (a === 'q') openSheet('#qSheet');
+  if (a === 'end' && await ask('Encerrar a sessão?')) endSession(false);
+});
+$$('[data-close]').forEach(b => b.onclick = closePanels);
+$$('[data-a="kbclose"]').forEach(b => b.onclick = () => { $('#keys').hidden = true; kb.blur(); clearMods(); });
+
+// qualidade
+function setQ(str) { const [bitrate, scale, fps] = str.split(',').map(Number); send({ t: 'q', bitrate, scale, fps }); store.set('q', str); $$('.opt').forEach(o => o.classList.toggle('on', o.dataset.q === str)); }
+$$('.opt').forEach(o => o.onclick = () => { setQ(o.dataset.q); toast('Qualidade: ' + o.textContent); });
+function autoQuality() {
+  const saved = store.get('q', null);
+  const cell = navigator.connection && /cellular/.test(navigator.connection.type || '');
+  setTimeout(() => setQ(saved || (cell ? '700000,2,20' : '5000000,1,30')), 1500);
+}
+
+// otimizações remotas
+const CATS = { limpeza: 'Limpeza', discos: 'Discos', desempenho: 'Desempenho', input: 'Input Lag', rede: 'Rede & Ping' };
+function drawTweaks() {
+  const box = $('#optList'); box.innerHTML = '';
+  if (!sess || !sess.tweaks.length) { box.innerHTML = '<p class="hint">Atualize o Shiin do PC para a versão 1.2.0 para usar as otimizações pelo celular.</p>'; return; }
+  Object.keys(CATS).forEach(cat => {
+    const items = sess.tweaks.filter(t => t.cat === cat); if (!items.length) return;
+    const h = document.createElement('div'); h.className = 'cat'; h.textContent = CATS[cat]; box.appendChild(h);
+    items.forEach(t => {
+      const el = document.createElement('div'); el.className = 'tw'; el.dataset.id = t.id;
+      el.innerHTML = `<b></b><p></p><div class="r"><button class="ap">${t.hasUndo ? 'Aplicar' : 'Executar'}</button>${t.hasUndo ? `<button class="un" ${t.applied ? '' : 'disabled style="opacity:.4"'}>Desfazer</button>` : ''}${t.applied ? '<span class="bd">ATIVO</span>' : ''}</div>`;
+      el.querySelector('b').textContent = t.title; el.querySelector('p').textContent = t.desc;
+      el.querySelector('.ap').onclick = () => runRemote(t.id, 'apply');
+      const u = el.querySelector('.un'); if (u) u.onclick = () => runRemote(t.id, 'undo');
+      box.appendChild(el);
+    });
+  });
+}
+function runRemote(id, m) {
+  if (!can()) return toast('O PC deixou só visualização.', 'err');
+  const el = $(`.tw[data-id="${id}"]`); el && el.classList.add('run');
+  send({ t: 'tweak', id, mode: m });
+  return new Promise(r => { sess.waitT = r; setTimeout(r, 15 * 60 * 1000); });
+}
+$('#optAll').onclick = async () => {
+  if (!sess || !sess.tweaks.length) return;
+  if (!await ask('Aplicar todas as otimizações seguras no PC? Ele cria um ponto de restauração antes.')) return;
+  for (const t of sess.tweaks.filter(x => x.safe)) { if (!sess) break; await runRemote(t.id, 'apply'); }
+  toast('PC otimizado! Reinicie o PC para valer tudo.', 'ok');
+};
+
+// ───────── Arquivos ─────────
+const xfer = {};
+function xRow(id, name, dir) {
+  const r = document.createElement('div'); r.className = 'x';
+  r.innerHTML = `<span>${dir === 'up' ? '📤' : '📥'}</span><span class="n"></span><div class="bar"><i></i></div><span class="p">0%</span>`;
+  r.querySelector('.n').textContent = name; $('#xfers').prepend(r); xfer[id] = r;
+}
+function xProg(id, p) { const r = xfer[id]; if (!r) return; r.querySelector('i').style.width = p + '%'; r.querySelector('.p').textContent = p + '%'; }
+$('#filePick').onchange = async e => {
+  const files = [...e.target.files]; e.target.value = '';
+  for (const f of files) {
+    if (!sess) break;
+    const id = Math.random().toString(36).slice(2); xRow(id, f.name, 'up');
+    send({ t: 'fstart', id, name: f.name, size: f.size });
+    for (let pos = 0; pos < f.size; pos += CHUNK) {
+      const buf = await f.slice(pos, pos + CHUNK).arrayBuffer();
+      while (sess && sess.conn.dataChannel && sess.conn.dataChannel.bufferedAmount > 4 * 1024 * 1024) await new Promise(r => setTimeout(r, 30));
+      send({ t: 'fchunk', id, data: buf }); xProg(id, Math.round((pos + buf.byteLength) / f.size * 100));
+    }
+    send({ t: 'fend', id }); xProg(id, 100); toast('Enviado: ' + f.name, 'ok');
+  }
+};
+const recv = {};
+function b64(buf) { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); }
+function fileData(d) {
+  if (d.t === 'fstart') { xRow(d.id, d.name, 'down'); recv[d.id] = { size: d.size, got: 0, name: d.name }; A.fileOpen(d.id, d.name); toast('Recebendo ' + d.name + '…'); }
+  else if (d.t === 'fchunk' && recv[d.id]) { const r = recv[d.id]; r.got += d.data.byteLength; A.fileChunk(d.id, b64(d.data)); xProg(d.id, r.size ? Math.round(r.got / r.size * 100) : 100); }
+  else if (d.t === 'fend' && recv[d.id]) { const where = A.fileClose(d.id); xProg(d.id, 100); toast('📥 Salvo em ' + (where || 'Download/Shiin'), 'ok'); delete recv[d.id]; }
+}
+
+// ───────── Voltar do Android ─────────
+window.onBack = () => {
+  if (!$('#authGate')?.hidden) return false;
+  if (!$('#ask').hidden) { $('#ask').hidden = true; return true; }
+  if ($$('.sheet').some(s => !s.hidden) || !$('#tools').hidden) { closePanels(); return true; }
+  if (!$('#keys').hidden) { $('#keys').hidden = true; kb.blur(); return true; }
+  if (sess) { ask('Encerrar a sessão?').then(ok => ok && endSession(false)); return true; }
+  return false;
+};

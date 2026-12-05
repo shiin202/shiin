@@ -1,0 +1,24 @@
+#authGate{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center;padding:20px;overflow-y:auto;
+  background:radial-gradient(circle at 30% 20%,rgba(166,77,255,.35),transparent 50%),radial-gradient(circle at 80% 90%,rgba(0,240,255,.25),transparent 50%),#05060f;-webkit-app-region:drag}
+#authGate[hidden]{display:none!important}
+.ag-box{width:min(400px,100%);background:rgba(14,18,40,.85);border:1px solid rgba(0,240,255,.35);border-radius:24px;padding:30px 26px;text-align:center;
+  box-shadow:0 0 60px rgba(122,61,255,.35);backdrop-filter:blur(16px);-webkit-app-region:no-drag;animation:agpop .5s}
+@keyframes agpop{from{opacity:0;transform:translateY(20px) scale(.97)}}
+.ag-logo{font-weight:900;font-size:40px;letter-spacing:10px;background:linear-gradient(90deg,#00f0ff,#a64dff,#ff2e88,#00f0ff);background-size:300%;-webkit-background-clip:text;color:transparent;animation:agsh 6s linear infinite;filter:drop-shadow(0 0 10px rgba(0,240,255,.5))}
+@keyframes agsh{to{background-position:300%}}
+.ag-sub{font-size:10px;letter-spacing:6px;color:#8b93c7;margin-bottom:22px}
+.ag-view h2{font-size:20px;margin-bottom:14px;color:#e8ecff}
+.ag-view p{font-size:13.5px;color:#8b93c7;line-height:1.5;margin-bottom:12px}
+.ag-view input{width:100%;margin-bottom:10px;background:rgba(0,0,0,.4);border:1px solid rgba(120,140,255,.2);border-radius:14px;padding:13px 15px;color:#fff;font-size:15px;outline:none;
+  user-select:text;-webkit-user-select:text;font-family:inherit}
+.ag-view input:focus{border-color:#00f0ff;box-shadow:0 0 14px rgba(0,240,255,.35)}
+.ag-code{font-family:monospace!important;letter-spacing:2px;text-transform:uppercase;text-align:center}
+.ag-btn{width:100%;margin-top:6px;border:0;border-radius:14px;padding:14px;font-weight:800;letter-spacing:2px;font-size:14px;cursor:pointer;color:#051018;
+  background:linear-gradient(90deg,#00f0ff,#a64dff);box-shadow:0 0 18px rgba(0,240,255,.4)}
+.ag-btn:disabled{opacity:.5}
+.ag-links{display:flex;justify-content:space-between;margin-top:14px;font-size:13px}
+.ag-links a{color:#00f0ff;cursor:pointer;text-decoration:none}
+.ag-links a:only-child{margin:0 auto}
+.ag-msg{min-height:18px;margin-top:12px;font-size:13px;color:#ff6b9a}.ag-msg.ok{color:#2dff9a}
+.ag-spin{width:48px;height:48px;margin:10px auto 14px;border-radius:50%;border:3px solid transparent;border-top-color:#00f0ff;border-right-color:#a64dff;animation:agspin .9s linear infinite}
+@keyframes agspin{to{transform:rotate(360deg)}}

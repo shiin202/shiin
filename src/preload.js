@@ -26,5 +26,10 @@ contextBridge.exposeInMainWorld('shiin', {
   updateState: () => ipcRenderer.invoke('update:state'),
   installUpdate: () => ipcRenderer.invoke('update:install'),
   onUpdate: cb => ipcRenderer.on('update:state', (_, s) => cb(s)),
+  unattGet: () => ipcRenderer.invoke('unatt:get'),
+  unattSet: (on, pass) => ipcRenderer.invoke('unatt:set', on, pass),
+  unattCheck: pass => ipcRenderer.invoke('unatt:check', pass),
+  autostartSet: on => ipcRenderer.invoke('autostart:set', on),
+  showApp: () => ipcRenderer.send('app:show'),
   copy: t => ipcRenderer.invoke('clip:write', t)
 });
