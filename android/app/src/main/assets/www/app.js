@@ -346,10 +346,10 @@ $$('[data-close]').forEach(b => b.onclick = closePanels);
 $$('[data-a="kbclose"]').forEach(b => b.onclick = () => { $('#keys').hidden = true; kb.blur(); clearMods(); });
 
 // qualidade
-function setQ(str) { const [bitrate, scale, fps] = str.split(',').map(Number); send({ t: 'q', bitrate, scale, fps }); store.set('q', str); $$('.opt').forEach(o => o.classList.toggle('on', o.dataset.q === str)); }
+function setQ(str) { const [bitrate, scale, fps] = str.split(',').map(Number); send({ t: 'q', bitrate, scale, fps }); store.set('q2', str); $$('.opt').forEach(o => o.classList.toggle('on', o.dataset.q === str)); }
 $$('.opt').forEach(o => o.onclick = () => { setQ(o.dataset.q); toast('Qualidade: ' + o.textContent); });
 function autoQuality() {
-  const saved = store.get('q', null);
+  const saved = store.get('q2', null);
   const cell = navigator.connection && /cellular/.test(navigator.connection.type || '');
   setTimeout(() => setQ(saved || (cell ? '700000,2,20' : '8000000,1,30')), 1500);
 }

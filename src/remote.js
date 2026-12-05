@@ -99,7 +99,7 @@ async function acceptHost(conn, name, unattended) {
   try {
     if (pendingHost !== conn || !conn.open) return;
     const src = await shiin.screenSource();
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: src.id, maxWidth: src.width, maxHeight: src.height, maxFrameRate: 60 } } });
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: src.id, minWidth: src.width, minHeight: src.height, maxWidth: src.width, maxHeight: src.height, maxFrameRate: 60 } } });
     if (pendingHost !== conn || !conn.open) { stream.getTracks().forEach(t => t.stop()); return; }
     pendingHost = null;
     stream.getVideoTracks()[0].contentHint = 'detail';
@@ -107,7 +107,7 @@ async function acceptHost(conn, name, unattended) {
     host = { conn, name, stream, call };
     call.on('close', () => host && endHost());
     // Reaplica a preferência recebida se o transmissor ainda estiver iniciando.
-    host.quality = { bitrate: 8_000_000, scale: 1, fps: 30 };
+    host.quality = { bitrate: 25_000_000, scale: 1, fps: 60 }; // padrão: resolução real da tela, alta qualidade
     const current = host;
     setTimeout(() => { if (host === current) setQuality(current.quality.bitrate, current.quality.scale, current.quality.fps); }, 1500);
     conn.send({ t: 'accepted', name: window.myHost || 'PC', control: $('#allowCtl').checked, w: src.width, h: src.height });
@@ -147,7 +147,7 @@ function setQuality(bitrate, scale, fps) {
   if (!host) return;
   host.quality = { bitrate, scale, fps };
   try { host.call.peerConnection.getSenders().forEach(s => { if (s.track && s.track.kind === 'video') { const p = s.getParameters(); p.encodings = p.encodings && p.encodings.length ? p.encodings : [{}];
-    p.encodings[0].maxBitrate = Math.min(20e6, Math.max(3e5, +bitrate || 4e6)); p.encodings[0].scaleResolutionDownBy = Math.min(4, Math.max(1, +scale || 1)); p.encodings[0].maxFramerate = Math.min(60, Math.max(10, +fps || 30)); p.degradationPreference = 'maintain-resolution'; s.setParameters(p).catch(() => {}); } }); } catch {}
+    p.encodings[0].maxBitrate = Math.min(40e6, Math.max(3e5, +bitrate || 25e6)); p.encodings[0].scaleResolutionDownBy = Math.min(4, Math.max(1, +scale || 1)); p.encodings[0].maxFramerate = Math.min(60, Math.max(10, +fps || 60)); p.encodings[0].priority = 'high'; p.encodings[0].networkPriority = 'high'; p.degradationPreference = 'maintain-resolution'; s.setParameters(p).catch(() => {}); } }); } catch {}
 }
 async function remoteTweak(id, mode) {
   const h = host; if (!h) return;
