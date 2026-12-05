@@ -4,7 +4,7 @@ const PREFIX = 'shiin-v1-';
 const ICE = { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun1.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }] };
 const CHUNK = 64 * 1024;
 const APP_UPDATE_URL = 'https://raw.githubusercontent.com/shiin202/shiin/refs/heads/android/version.json';
-const A = window.Android || { getVersion: () => 'web', openUrl: u => open(u), session() {}, fileOpen: () => '', fileChunk: () => true, fileClose: () => '' };
+const A = window.Android || { getVersion: () => 'web', openUrl: u => open(u), session() {}, setOrientation() {}, fileOpen: () => '', fileChunk: () => true, fileClose: () => '' };
 const fmtId = id => id.replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3');
 const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => localStorage.setItem(k, JSON.stringify(v)) };
 
@@ -79,10 +79,22 @@ fetch(APP_UPDATE_URL + '?t=' + Date.now()).then(r => r.ok ? r.json() : null).the
 // ───────── Conexão com o servidor de IDs ─────────
 let peer, sess = null;
 function net(cls, txt) { $('#net').className = 'net ' + cls; $('#net span').textContent = txt; }
-function startPeer() {
+// ICE: STUN grátis + TURN (retransmissão) quando configurado
+async function loadIce() {
+  const base = ICE.iceServers.slice();
+  if (!window.SHIIN_TURN_URL) return { iceServers: base };
+  try {
+    const ctl = new AbortController(); setTimeout(() => ctl.abort(), 5000);
+    const r = await fetch(window.SHIIN_TURN_URL, { signal: ctl.signal, cache: 'no-store' });
+    const extra = r.ok ? await r.json() : [];
+    return { iceServers: base.concat(Array.isArray(extra) ? extra : []) };
+  } catch { return { iceServers: base }; }
+}
+async function startPeer() {
+  const ice = await loadIce();
   const myId = store.get('peerId', null) || ('m' + Math.random().toString(36).slice(2, 14));
   store.set('peerId', myId);
-  peer = new Peer(PREFIX + myId, { config: ICE, debug: 1 });
+  peer = new Peer(PREFIX + myId, { config: ice, debug: 1 });
   peer.on('open', () => net('on', 'Online'));
   peer.on('disconnected', () => { net('', 'Reconectando…'); setTimeout(() => !peer.destroyed && peer.reconnect(), 2000); });
   peer.on('error', err => {
@@ -145,7 +157,7 @@ const can = () => sess && sess.accepted && sess.control;
 function openSession() {
   $('#home').hidden = true; $('#session').hidden = false; $('#wait').hidden = false;
   $('#tools').hidden = true; $('#keys').hidden = true; $$('.sheet').forEach(s => s.hidden = true);
-  view.z = 1; cur.x = .5; cur.y = .5; A.session(true);
+  view.z = 1; cur.x = .5; cur.y = .5; A.session(true); applyOrient();
 }
 function endSession(silent, msg) {
   if (!sess) return;
@@ -156,7 +168,7 @@ function endSession(silent, msg) {
   if (!silent) try { s.conn.send({ t: 'bye' }); } catch {}
   setTimeout(() => { try { s.conn.close(); } catch {} try { s.call && s.call.close(); } catch {} }, 300);
   $('#video').srcObject = null; $('#session').hidden = true; $('#home').hidden = false; $('#kb').blur();
-  A.session(false);
+  A.session(false); try { A.setOrientation('auto'); } catch {}
   if (msg) { $('#msg').textContent = msg; toast(msg, 'err'); }
 }
 
@@ -180,6 +192,12 @@ function layout() {
 }
 addEventListener('resize', () => !$('#session').hidden && layout());
 function setZoom(z) { view.z = Math.min(4, Math.max(1, z)); layout(); }
+
+// ───────── Orientação da tela na sessão ─────────
+const ORIENTS = { landscape: '↔ Deitado', portrait: '↕ Em pé', auto: '🔄 Automático' };
+let orient = store.get('orient', 'landscape');
+function applyOrient() { try { A.setOrientation && A.setOrientation(orient); } catch {} setTimeout(layout, 400); }
+function nextOrient() { orient = orient === 'landscape' ? 'portrait' : orient === 'portrait' ? 'auto' : 'landscape'; store.set('orient', orient); applyOrient(); toast('Tela: ' + ORIENTS[orient]); }
 
 // ───────── Toque: trackpad / toque direto ─────────
 let mode = store.get('mode', 'trackpad');
@@ -208,11 +226,18 @@ stage.addEventListener('touchstart', e => {
   if (t.length === 1) {
     Object.assign(g, { n: 1, sx: t[0].clientX, sy: t[0].clientY, lx: t[0].clientX, ly: t[0].clientY, t: performance.now(), moved: false, two: false, pinch: false, scroll: false });
     clearTimeout(g.lp);
+    // toque duplo e segura = arrastar (botão esquerdo pressionado)
+    const dbl = performance.now() - (g.lastTap || 0) < 300;
+    if (dbl && can()) {
+      if (mode === 'touch') pointToCursor(g.sx, g.sy);
+      g.drag = true; send({ t: 'm', x: cur.x, y: cur.y }); send({ t: 'md', b: 0 }); navigator.vibrate && navigator.vibrate(20); flashDot();
+    }
+    // segurar o dedo parado = botão direito
     g.lp = setTimeout(() => {
-      if (g.moved || !can()) return;
-      if (mode === 'trackpad') { g.drag = true; send({ t: 'm', x: cur.x, y: cur.y }); send({ t: 'md', b: 0 }); navigator.vibrate && navigator.vibrate(30); flashDot(); }
-      else { pointToCursor(g.sx, g.sy); click(2); navigator.vibrate && navigator.vibrate(30); g.moved = true; }
-    }, 450);
+      if (g.moved || g.drag || !can()) return;
+      if (mode === 'touch') pointToCursor(g.sx, g.sy);
+      click(2); navigator.vibrate && navigator.vibrate(40); g.moved = true; g.rightDone = true;
+    }, 500);
   } else if (t.length === 2) {
     clearTimeout(g.lp);
     Object.assign(g, { n: 2, two: true, d0: dist(t), z0: view.z, mid: (t[0].clientY + t[1].clientY) / 2, scrollAcc: 0, t2: performance.now(), moved: true });
@@ -258,7 +283,7 @@ stage.addEventListener('touchend', e => {
   if (g.drag) { if (can()) send({ t: 'mu', b: 0 }); g.drag = false; return; }
   if (!g.moved && performance.now() - g.t < 350) {
     if (mode === 'touch') pointToCursor(g.sx, g.sy);
-    click(0);
+    click(0); g.lastTap = performance.now();
   }
 }, { passive: false });
 
@@ -309,6 +334,7 @@ $$('#tools button').forEach(b => b.onclick = async () => {
   const a = b.dataset.a; $('#tools').hidden = true;
   if (a === 'kb') openKb();
   if (a === 'mode') { mode = mode === 'trackpad' ? 'touch' : 'trackpad'; store.set('mode', mode); $('#modeLbl').textContent = modeName(); toast('Modo: ' + modeName()); $('#cursorDot').classList.toggle('show', mode === 'trackpad'); }
+  if (a === 'orient') nextOrient();
   if (a === 'zoomin') setZoom(view.z * 1.5);
   if (a === 'zoomout') setZoom(view.z / 1.5);
   if (a === 'opt') openSheet('#optSheet');

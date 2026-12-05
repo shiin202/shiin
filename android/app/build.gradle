@@ -22,7 +22,7 @@ android {
     minSdk 24
     targetSdk 34
     versionCode = Integer.parseInt(System.getenv("GITHUB_RUN_NUMBER") ?: "1") + 100
-    versionName "1.2.3"
+    versionName "1.2.4"
   }
   signingConfigs {
     shiin {
