@@ -119,7 +119,7 @@ const recent = () => JSON.parse(localStorage.shiinRecent || '[]');
 function drawRecent() { $('#recent').innerHTML = recent().map(r => `<button data-id="${r}">${fmtId(r)}</button>`).join(''); $$('#recent button').forEach(b => b.onclick = () => { $('#remoteId').value = fmtId(b.dataset.id); connect(); }); }
 drawRecent();
 $('#remoteId').oninput = e => { const v = e.target.value.replace(/\D/g, '').slice(0, 9); e.target.value = fmtId(v).trim(); };
-$('#remoteId').onkeydown = e => e.key === 'Enter' && connect();
+$('#remoteId').onkeydown = e => { if (e.key === 'Enter') connect(); };
 $('#connectBtn').onclick = connect;
 
 function connect() {
