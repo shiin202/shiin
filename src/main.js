@@ -204,7 +204,7 @@ ipcMain.handle('file:read', (_, p, start, len) => {
 });
 ipcMain.handle('clip:write', (_, t) => require('electron').clipboard.writeText(t));
 
-// ═════════ Atualização automática (GitHub Releases, grátis) ═════════
+// ═════════ Atualização automática (GitHub, branch 'updates', grátis) ═════════
 const { net } = require('electron');
 const UPDATE = require('./update-config.json'); // { owner, repo }
 const verNum = v => String(v).replace(/^v/i, '').split('.').map(n => parseInt(n) || 0);
@@ -217,14 +217,15 @@ async function checkUpdate(manual) {
   if (['downloading', 'ready'].includes(updState.status)) return sendUpd();
   try {
     updState = { status: 'checking' }; if (manual) sendUpd();
-    const r = await net.fetch(`https://api.github.com/repos/${UPDATE.owner}/${UPDATE.repo}/releases/latest`, { headers: { 'User-Agent': 'Shiin-Updater', Accept: 'application/vnd.github+json' } });
-    if (!r.ok) throw new Error('GitHub respondeu ' + r.status);
+    const base = `https://raw.githubusercontent.com/${UPDATE.owner}/${UPDATE.repo}/${UPDATE.branch || 'updates'}/`;
+    const r = await net.fetch(base + 'latest.json?t=' + Date.now(), { headers: { 'User-Agent': 'Shiin-Updater', 'Cache-Control': 'no-cache' } });
+    if (!r.ok) throw new Error('Servidor de atualização respondeu ' + r.status);
     const rel = await r.json();
-    const asset = (rel.assets || []).find(a => /\.exe$/i.test(a.name));
-    if (!asset || !isNewer(rel.tag_name, app.getVersion())) { updState = { status: 'latest', version: app.getVersion() }; if (manual) sendUpd(); return; }
-    const version = rel.tag_name.replace(/^v/i, '');
-    updState = { status: 'downloading', version, notes: rel.body || '', pct: 0 }; sendUpd();
-    const dl = await net.fetch(asset.browser_download_url, { headers: { 'User-Agent': 'Shiin-Updater' } });
+    if (!rel.version || !isNewer(rel.version, app.getVersion())) { updState = { status: 'latest', version: app.getVersion() }; if (manual) sendUpd(); return; }
+    const version = String(rel.version).replace(/^v/i, '');
+    const asset = { size: rel.size, digest: rel.sha256 ? 'sha256:' + rel.sha256 : null };
+    updState = { status: 'downloading', version, notes: rel.notes || '', pct: 0 }; sendUpd();
+    const dl = await net.fetch(base + encodeURIComponent(rel.file) + '?t=' + Date.now(), { headers: { 'User-Agent': 'Shiin-Updater' } });
     if (!dl.ok) throw new Error('Download falhou (' + dl.status + ')');
     const total = +dl.headers.get('content-length') || asset.size;
     const file = path.join(os.tmpdir(), `Shiin-Update-${version}.exe`);
