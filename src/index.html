@@ -25,6 +25,9 @@
   <a data-p="home" class="on"><i>◈</i><span>Início</span></a>
   <a data-p="limpeza"><i>✦</i><span>Limpeza</span></a>
   <a data-p="discos"><i>⬢</i><span>Discos</span></a>
+  <a data-p="gpu"><i>▣</i><span>Placa de vídeo</span></a>
+  <a data-p="diagnostico"><i>◉</i><span>Diagnóstico</span></a>
+  <a data-p="seguranca"><i>🛡️</i><span>Segurança</span></a>
   <a data-p="desempenho"><i>⚡</i><span>Desempenho</span></a>
   <a data-p="input"><i>⌖</i><span>Input Lag</span></a>
   <a data-p="rede"><i>📡</i><span>Rede & Ping</span></a>
@@ -45,11 +48,11 @@
     <div class="hero">
       <div class="boost-wrap">
         <div class="ring r1"></div><div class="ring r2"></div><div class="ring r3"></div>
-        <button id="boostAll" class="boost"><b>OTIMIZAR</b><span>TUDO</span></button>
+        <button id="boostAll" class="boost"><b>VERIFICAR</b><span>PC</span></button>
       </div>
       <div class="hero-txt">
         <h1>Olá, <span id="uName">gamer</span> <em>👾</em></h1>
-        <p>Deixe o PC voando: limpeza, discos, registro, serviços, input lag e ping em um clique. Antes de mexer em qualquer coisa, o Shiin cria um <b>ponto de restauração</b> e um <b>backup</b>.</p>
+        <p>Confira o estado do PC e escolha as ações de limpeza, disco, segurança e desempenho. O ponto de restauração pode falhar; confira os avisos antes de continuar.</p>
         <div class="chips"><span id="cpuName">—</span><span id="cores">—</span><span id="uptime">—</span></div>
       </div>
     </div>
@@ -63,7 +66,16 @@
 
   <section class="page" id="p-limpeza"><div class="ph"><h2>Limpeza</h2><p>RAM, temporários, cache e DNS.</p></div><div class="tweaks" data-cat="limpeza"></div></section>
   <section class="page" id="p-discos"><div class="ph"><h2>Discos</h2><p>SSD, NVMe e HD: saúde, verificação e otimização.</p></div><div class="tweaks" data-cat="discos"></div></section>
-  <section class="page" id="p-desempenho"><div class="ph"><h2>Desempenho</h2><p>Regedit, serviços, msconfig e gpedit — tudo com botão de desfazer.</p></div><div class="tweaks" data-cat="desempenho"></div></section>
+  <section class="page" id="p-gpu">
+    <div class="ph"><h2>Placa de vídeo</h2><p>Adaptadores detectados e informações do driver no Windows.</p></div>
+    <div class="card"><div class="row"><button class="primary" id="gpuRefresh">Atualizar informações</button><button class="ghost" id="gpuGraphics">Configurações gráficas do Windows</button><button class="ghost" id="gpuWindows">Windows Update</button></div>
+    <p class="muted" style="margin-top:14px">Para notebooks, confira primeiro o driver recomendado pelo fabricante do aparelho. O Shiin não instala drivers automaticamente.</p></div>
+    <div id="gpuList"><p class="muted">Abra esta aba para detectar as placas.</p></div>
+    <div class="card"><h3>Verificar atualizações</h3><p class="muted">O Windows e os sites dos fabricantes podem informar se existe uma atualização compatível. As informações acima não determinam se o driver é o mais recente.</p></div>
+  </section>
+  <section class="page" id="p-diagnostico"><div class="ph"><h2>Diagnóstico</h2><p>Consulte recursos e informações do Windows sem alterar configurações.</p></div><div class="tweaks" data-cat="diagnostico"></div></section>
+  <section class="page" id="p-seguranca"><div class="ph"><h2>Segurança</h2><p>Consulte o Microsoft Defender e inicie verificações com sua autorização.</p></div><div class="tweaks" data-cat="seguranca"></div></section>
+  <section class="page" id="p-desempenho"><div class="ph"><h2>Desempenho</h2><p>Ajustes de registro, serviços e políticas. Desfazer usa valores previstos e pode não recuperar suas configurações anteriores.</p></div><div class="tweaks" data-cat="desempenho"></div></section>
   <section class="page" id="p-input"><div class="ph"><h2>Input Lag</h2><p>Mouse e teclado respondendo mais rápido.</p></div><div class="tweaks" data-cat="input"></div></section>
   <section class="page" id="p-rede"><div class="ph"><h2>Rede & Ping</h2><p>Menos ping, DNS mais rápido e rede sem limite.</p></div><div class="tweaks" data-cat="rede"></div></section>
 

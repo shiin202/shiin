@@ -8,6 +8,8 @@ contextBridge.exposeInMainWorld('shiin', {
   onLog: cb => ipcRenderer.on('log', (_, d) => cb(d)),
   stats: () => ipcRenderer.invoke('sys:stats'),
   disks: () => ipcRenderer.invoke('sys:disks'),
+  gpuList: () => ipcRenderer.invoke('gpu:list'),
+  gpuOpen: target => ipcRenderer.invoke('gpu:open', target),
   // remoto
   screenSource: () => ipcRenderer.invoke('remote:source'),
   input: line => ipcRenderer.send('remote:input', line),

@@ -4,6 +4,14 @@ const { spawn, execSync } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+// Instalar o registro antes de carregar o restante do aplicativo.
+const logFile = path.join(app.getPath('appData'), 'Shiin', 'log.txt');
+function startupLog(message) {
+  try { fs.mkdirSync(path.dirname(logFile), { recursive: true }); fs.appendFileSync(logFile, `[${new Date().toISOString()}] ${message}\n`, 'utf8'); } catch {}
+}
+process.on('uncaughtExceptionMonitor', err => startupLog('Erro não tratado: ' + (err.stack || err)));
+process.on('unhandledRejection', reason => startupLog('Promessa rejeitada: ' + (reason && reason.stack || reason)));
+startupLog(`Iniciando Shiin ${app.getVersion()} (PID ${process.pid})`);
 const tweaks = require('./tweaks');
 
 app.setName('Shiin');
@@ -75,7 +83,9 @@ function createWindow() {
     icon: path.join(__dirname, 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
   });
-  win.loadFile(path.join(__dirname, 'index.html'));
+  win.webContents.on('did-fail-load', (_, code, description) => startupLog(`Falha ao abrir janela: ${code} ${description}`));
+  win.webContents.on('render-process-gone', (_, details) => startupLog(`Janela encerrada: ${details.reason} (${details.exitCode})`));
+  win.loadFile(path.join(__dirname, 'index.html')).catch(e => startupLog('Falha ao carregar interface: ' + (e.stack || e)));
   win.once('ready-to-show', () => { if (!startHidden) win.show(); });
   win.on('close', e => { if (!quitting && readCfg().unattended) { e.preventDefault(); win.hide(); trayTip(); } });
   win.on('closed', () => { win = null; app.quit(); });
@@ -105,7 +115,7 @@ ipcMain.on('win', (_, a) => {
 // ───────── IPC: otimizações ─────────
 ipcMain.handle('tweaks:list', () => {
   const st = readState();
-  return tweaks.map(t => ({ id: t.id, cat: t.cat, title: t.title, desc: t.desc, safe: t.safe, hasUndo: !!t.undo, applied: !!st[t.id] }));
+  return tweaks.map(t => ({ id: t.id, cat: t.cat, title: t.title, desc: t.desc, safe: t.safe, confirm: !!t.confirm, hasUndo: !!t.undo, applied: !!st[t.id] }));
 });
 
 ipcMain.handle('tweaks:run', async (e, id, mode) => {
@@ -113,12 +123,12 @@ ipcMain.handle('tweaks:run', async (e, id, mode) => {
   if (!t) return { ok: false };
   const log = l => e.sender.send('log', { id, line: l });
   if (process.platform === 'win32' && !isAdmin()) { log('⚠️ O Shiin abriu sem permissão de administrador. Feche e abra pelo atalho do Shiin para otimizar.'); return { ok: false }; }
-  if (t.undo || mode === 'apply') await ensureBackup(log);
+  if (!t.noBackup && (t.undo || mode === 'apply')) await ensureBackup(log);
   const script = mode === 'undo' ? t.undo : t.apply;
   if (!script) return { ok: false };
   log(mode === 'undo' ? `↩️ Desfazendo: ${t.title}` : `⚡ ${t.title}`);
   const r = await runPS(script, log);
-  if (t.undo) { const st = readState(); if (mode === 'undo') delete st[id]; else st[id] = Date.now(); writeState(st); }
+  if (r.code === 0 && t.undo) { const st = readState(); if (mode === 'undo') delete st[id]; else st[id] = Date.now(); writeState(st); }
   log(r.code === 0 ? '✅ Concluído' : `⚠️ Terminou com código ${r.code}`);
   return { ok: r.code === 0 };
 });
@@ -148,6 +158,21 @@ ipcMain.handle('sys:disks', async () => {
   return r.out.split(/\r?\n/).filter(l => l.includes('|')).map(l => { const [d, s, f, n] = l.split('|'); return { letter: d, size: +s, free: +f, label: n }; });
 });
 
+// Dados do Windows, sem instalar drivers ou mudar a placa.
+const gpu = require('./gpu');
+async function listGpus() {
+  const r = await runPS(`$ErrorActionPreference='Stop'; try { $items = @(Get-CimInstance Win32_VideoController | ForEach-Object { [pscustomobject]@{ Name=$_.Name; PNPDeviceID=$_.PNPDeviceID; DriverVersion=$_.DriverVersion; DriverDate=$(if($_.DriverDate){$_.DriverDate.ToString('yyyy-MM-dd')}else{''}); ConfigManagerErrorCode=$_.ConfigManagerErrorCode } }); ConvertTo-Json -InputObject $items -Compress -Depth 3 } catch { [Console]::Error.WriteLine($_.Exception.Message); exit 1 }`);
+  if (r.code !== 0) throw new Error('Não foi possível consultar os adaptadores de vídeo.');
+  try { return gpu.normalizeGpu(JSON.parse(r.out.trim())); } catch { throw new Error('O Windows não retornou dados válidos das placas de vídeo.'); }
+}
+ipcMain.handle('gpu:list', async () => { try { return { ok: true, devices: await listGpus() }; } catch (e) { return { ok: false, msg: e.message, devices: [] }; } });
+ipcMain.handle('gpu:open', async (_, target) => {
+  const systemLinks = { graphics: 'ms-settings:display-advancedgraphics', windowsUpdate: 'ms-settings:windowsupdate' };
+  if (Object.prototype.hasOwnProperty.call(systemLinks, target)) { await shell.openExternal(systemLinks[target]); return true; }
+  if (!Object.prototype.hasOwnProperty.call(gpu.LINKS, target)) return false;
+  try { const devices = await listGpus(); if (!devices.some(d => d.vendor === target)) return false; await shell.openExternal(gpu.LINKS[target]); return true; } catch { return false; }
+});
+
 // ───────── IPC: acesso remoto ─────────
 ipcMain.handle('remote:source', async () => {
   const primary = screen.getPrimaryDisplay();
@@ -165,6 +190,7 @@ function startInput() {
   inputProc.on('exit', () => { inputProc = null; });
 }
 ipcMain.on('remote:input', (_, line) => {
+  if (typeof line !== 'string' || line.length > 512 || /[\r\n]/.test(line)) return;
   if (!inputProc) startInput();
   try { inputProc.stdin.write(line + '\n'); } catch {}
 });
@@ -255,13 +281,37 @@ ipcMain.handle('update:check', () => checkUpdate(true));
 ipcMain.handle('update:state', () => ({ ...updState, current: app.getVersion() }));
 ipcMain.handle('update:install', () => {
   if (!updFile || !fs.existsSync(updFile)) return false;
-  try { inputProc && inputProc.kill(); } catch {}
-  try { overlay && overlay.destroy(); } catch {}
-  BrowserWindow.getAllWindows().forEach(w => { try { w.hide(); } catch {} });
-  // instala em silêncio (mesma pasta) e o instalador reabre o Shiin no fim
-  spawn('powershell.exe', ['-NoProfile', '-Command', `Start-Process -FilePath '${updFile}' -ArgumentList '/S' -Verb RunAs`], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-  setTimeout(() => app.exit(0), 300);
-  return true;
+  // O auxiliar permanece fora do processo Electron e só inicia o instalador
+  // depois que este PID realmente terminou. A versão antiga continua intacta
+  // se a elevação for recusada ou o auxiliar falhar.
+  const script = `
+$ErrorActionPreference = 'Stop'
+$log = Join-Path $env:APPDATA 'Shiin\\log.txt'
+try {
+  Wait-Process -Id ([int]$env:SHIIN_UPDATE_PID) -ErrorAction SilentlyContinue
+  Add-Content -LiteralPath $log -Value "$(Get-Date -Format o) Iniciando instalador silencioso."
+  Start-Process -FilePath $env:SHIIN_UPDATE_FILE -ArgumentList '/S' -Verb RunAs -ErrorAction Stop | Out-Null
+} catch {
+  Add-Content -LiteralPath $log -Value "$(Get-Date -Format o) Falha ao iniciar instalador: $($_.Exception.Message)" -ErrorAction SilentlyContinue
+}`;
+  try {
+    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+      detached: true, stdio: 'ignore', windowsHide: true,
+      env: { ...process.env, SHIIN_UPDATE_PID: String(process.pid), SHIIN_UPDATE_FILE: updFile }
+    });
+    child.on('error', e => { startupLog('Falha ao iniciar auxiliar: ' + e.message); updState = { status: 'error', msg: 'Não foi possível iniciar o instalador.' }; sendUpd(); });
+    child.once('spawn', () => {
+      child.unref();
+      startupLog('Preparando encerramento para atualizar.');
+      quitting = true;
+      try { inputProc && inputProc.kill(); } catch {}
+      try { tray && tray.destroy(); tray = null; } catch {}
+      try { overlay && overlay.destroy(); } catch {}
+      try { app.releaseSingleInstanceLock(); } catch {}
+      app.exit(0);
+    });
+    return true;
+  } catch (e) { startupLog('Falha ao preparar atualização: ' + e.message); return false; }
 });
 app.whenReady().then(() => { setTimeout(() => checkUpdate(false), 8000); setInterval(() => checkUpdate(false), 3 * 60 * 60 * 1000); });
 

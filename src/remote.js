@@ -6,6 +6,7 @@ const fmtId = id => id.replace(/(\d{3})(\d{3})(\d{3})/, '$1 $2 $3');
 const genId = () => String(Math.floor(100000000 + Math.random() * 899999999));
 
 let peer, myId = localStorage.shiinId || genId(), idRetries = 0;
+let pendingHost = null;
 let host = null;    // sessão em que MEU PC está sendo acessado
 let view = null;    // sessão em que EU estou acessando outro PC
 
@@ -41,25 +42,29 @@ function startPeer() {
   });
 }
 ShiinAuth.onReady.push(() => { if (!peer || peer.destroyed) startPeer(); });
-ShiinAuth.onLock.push(() => { try { endHost('Sessão encerrada.'); } catch {} try { closeView(); } catch {} try { peer && peer.destroy(); } catch {} netState('off', 'Faça login para usar'); });
+ShiinAuth.onLock.push(() => { if (pendingHost) { try { pendingHost.close(); } catch {} pendingHost = null; } try { endHost('Sessão encerrada.'); } catch {} try { closeView(); } catch {} try { peer && peer.destroy(); } catch {} netState('off', 'Faça login para usar'); });
 $('#copyId').onclick = () => { shiin.copy(myId); toast('ID copiado!', 'ok'); };
 
 // ═════════ LADO DE QUEM É ACESSADO (host) ═════════
 function onIncoming(conn) {
   conn.on('data', d => {
+    if (!d || typeof d !== 'object') return;
     if (d.t === 'hello') {
-      if (host || $('#reqModal').hidden === false) { conn.send({ t: 'busy' }); return setTimeout(() => conn.close(), 500); }
+      if (host || pendingHost || $('#reqModal').hidden === false) { conn.send({ t: 'busy' }); return setTimeout(() => conn.close(), 500); }
+      pendingHost = conn;
       const name = String(d.name || 'Alguém').slice(0, 40);
       if (d.pass) {
         shiin.unattCheck(String(d.pass)).then(r => {
+          if (pendingHost !== conn || !conn.open) return;
           if (r.ok) return acceptHost(conn, name, true);
+          pendingHost = null;
           conn.send({ t: 'rejected', why: r.why === 'bloqueado' ? 'Muitas tentativas. Espere 5 minutos.' : r.why === 'desligado' ? 'Acesso sem supervisão está desligado nesse PC.' : 'Senha incorreta.' });
           setTimeout(() => conn.close(), 500);
         });
       } else askPermission(conn, name);
     } else if (host && host.conn === conn) hostData(d);
   });
-  conn.on('close', () => { if (host && host.conn === conn) endHost('O outro PC desconectou.'); });
+  conn.on('close', () => { if (pendingHost === conn) pendingHost = null; if (host && host.conn === conn) endHost('O outro PC desconectou.'); });
 }
 
 function askPermission(conn, name) {
@@ -72,7 +77,7 @@ function askPermission(conn, name) {
   const decide = ok => {
     clearTimeout(timeout); $('#reqModal').hidden = true;
     $('#reqYes').onclick = $('#reqNo').onclick = null;
-    if (ok) acceptHost(conn, name); else { conn.send({ t: 'rejected' }); setTimeout(() => conn.close(), 500); }
+    if (ok && pendingHost === conn && conn.open) acceptHost(conn, name); else { if (pendingHost === conn) pendingHost = null; try { conn.send({ t: 'rejected' }); } catch {} setTimeout(() => conn.close(), 500); }
   };
   $('#reqYes').onclick = () => decide(true);
   $('#reqNo').onclick = () => decide(false);
@@ -80,22 +85,28 @@ function askPermission(conn, name) {
 
 async function acceptHost(conn, name, unattended) {
   try {
+    if (pendingHost !== conn || !conn.open) return;
     const src = await shiin.screenSource();
     const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: src.id, maxWidth: src.width, maxHeight: src.height, maxFrameRate: 60 } } });
-    stream.getVideoTracks()[0].contentHint = 'motion';
+    if (pendingHost !== conn || !conn.open) { stream.getTracks().forEach(t => t.stop()); return; }
+    pendingHost = null;
+    stream.getVideoTracks()[0].contentHint = 'detail';
     const call = peer.call(conn.peer, stream);
     host = { conn, name, stream, call };
     call.on('close', () => host && endHost());
-    // mais qualidade/fluidez
-    setTimeout(() => { try { call.peerConnection.getSenders().forEach(s => { if (s.track && s.track.kind === 'video') { const p = s.getParameters(); p.encodings = p.encodings && p.encodings.length ? p.encodings : [{}]; p.encodings[0].maxBitrate = 10_000_000; p.encodings[0].maxFramerate = 60; p.degradationPreference = 'maintain-framerate'; s.setParameters(p).catch(() => {}); } }); } catch {} }, 1500);
+    // Reaplica a preferência recebida se o transmissor ainda estiver iniciando.
+    host.quality = { bitrate: 8_000_000, scale: 1, fps: 30 };
+    const current = host;
+    setTimeout(() => { if (host === current) setQuality(current.quality.bitrate, current.quality.scale, current.quality.fps); }, 1500);
     conn.send({ t: 'accepted', name: window.myHost || 'PC', control: $('#allowCtl').checked, w: src.width, h: src.height });
-    conn.send({ t: 'tweaks', list: (typeof TW !== 'undefined' ? TW : []).map(t => ({ id: t.id, cat: t.cat, title: t.title, desc: t.desc, safe: t.safe, hasUndo: t.hasUndo, applied: t.applied })) });
+    shiin.tweaks().then(list => { if (host && host.conn === conn && conn.open) conn.send({ t: 'tweaks', list }); }).catch(() => { if (host && host.conn === conn && conn.open) conn.send({ t: 'tweaks', list: [] }); });
     if (unattended) log(`🔐 Acesso sem supervisão: ${name} entrou com a senha`);
     shiin.overlay({ name });
     $('#hostPanel').hidden = false; $('#hostWho').textContent = name;
     $('#tbStatus').textContent = `${name} conectado`;
     toast(`${name} está conectado ao seu PC`, 'ok');
   } catch (e) {
+    if (pendingHost === conn) pendingHost = null;
     toast('Não foi possível capturar a tela: ' + e.message, 'err');
     conn.send({ t: 'rejected', why: 'erro de captura' }); conn.close();
   }
@@ -122,12 +133,14 @@ function hostData(d) {
 
 function setQuality(bitrate, scale, fps) {
   if (!host) return;
+  host.quality = { bitrate, scale, fps };
   try { host.call.peerConnection.getSenders().forEach(s => { if (s.track && s.track.kind === 'video') { const p = s.getParameters(); p.encodings = p.encodings && p.encodings.length ? p.encodings : [{}];
-    p.encodings[0].maxBitrate = Math.min(20e6, Math.max(3e5, +bitrate || 4e6)); p.encodings[0].scaleResolutionDownBy = Math.min(4, Math.max(1, +scale || 1)); p.encodings[0].maxFramerate = Math.min(60, Math.max(10, +fps || 30)); s.setParameters(p).catch(() => {}); } }); } catch {}
+    p.encodings[0].maxBitrate = Math.min(20e6, Math.max(3e5, +bitrate || 4e6)); p.encodings[0].scaleResolutionDownBy = Math.min(4, Math.max(1, +scale || 1)); p.encodings[0].maxFramerate = Math.min(60, Math.max(10, +fps || 30)); p.degradationPreference = 'maintain-resolution'; s.setParameters(p).catch(() => {}); } }); } catch {}
 }
 async function remoteTweak(id, mode) {
   const h = host; if (!h) return;
-  const r = await runTweak(id, mode === 'undo' ? 'undo' : 'apply');
+  let r;
+  try { r = await runTweak(id, mode === 'undo' ? 'undo' : 'apply'); } catch { r = { ok: false }; }
   const t = TW.find(x => x.id === id);
   try { h.conn.send({ t: 'tdone', id, ok: r && r.ok, applied: t ? t.applied : false }); } catch {}
 }

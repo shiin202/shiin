@@ -13,7 +13,7 @@ const SPI_MOUSE = `
 Add-Type -Namespace Shiin -Name Spi -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, int[] c, uint d);' -ErrorAction SilentlyContinue
 `;
 
-module.exports = [
+const catalog = [
   // ───────── LIMPEZA ─────────
   {
     id: 'ram', cat: 'limpeza', safe: true,
@@ -86,7 +86,7 @@ Write-Output ("Cache liberado: {0:N1} MB" -f ($total/1MB))`
 
   // ───────── DISCOS ─────────
   {
-    id: 'saude', cat: 'discos', safe: true,
+    id: 'saude', cat: 'discos', safe: true, noBackup: true,
     title: 'Ver saúde dos discos (SSD / HD / NVMe)',
     desc: 'Mostra tipo, saúde, temperatura e desgaste de cada disco.',
     apply: `
@@ -308,5 +308,92 @@ ipconfig /flushdns | Out-Null`,
     title: 'Reparar rede (Winsock / IP)',
     desc: 'Para internet com problema. Precisa reiniciar.',
     apply: `netsh winsock reset; netsh int ip reset; ipconfig /release; ipconfig /renew; ipconfig /flushdns`
+  },
+  // Diagnóstico somente de leitura: não altera serviços, políticas ou registro.
+  {
+    id: 'diagnostico_recursos', cat: 'diagnostico', safe: false, noBackup: true,
+    title: 'Analisar memória e processos',
+    desc: 'Mostra memória disponível e os processos que mais usam memória. Não fecha programas.',
+    apply: `
+$ErrorActionPreference='Stop'
+try {
+ $os=Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
+ Write-Output ("Memória total: {0:N1} GB | Livre: {1:N1} GB" -f ($os.TotalVisibleMemorySize/1MB),($os.FreePhysicalMemory/1MB))
+ Write-Output 'Processos com maior uso de memória:'
+ Get-Process -ErrorAction Stop | Sort-Object WorkingSet64 -Descending | Select-Object -First 10 | ForEach-Object { Write-Output ("{0} (PID {1}): {2:N0} MB" -f $_.ProcessName,$_.Id,($_.WorkingSet64/1MB)) }
+} catch { Write-Output ("Falha ao consultar recursos: {0}" -f $_.Exception.Message); exit 1 }`
+  },
+  {
+    id: 'diagnostico_windows', cat: 'diagnostico', safe: false, noBackup: true,
+    title: 'Verificar Windows e reinicialização',
+    desc: 'Mostra versão do Windows, estado do serviço de atualização e sinais comuns de reinício pendente.',
+    apply: `
+$ErrorActionPreference='Stop'
+try {
+ $os=Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
+ Write-Output ("Windows: {0} | Versão: {1} | Build: {2}" -f $os.Caption,$os.Version,$os.BuildNumber)
+ $service=Get-Service wuauserv -ErrorAction SilentlyContinue
+ if($service){ Write-Output ("Serviço Windows Update: {0} (parado não significa desativado)" -f $service.Status) } else { Write-Output 'Serviço Windows Update não disponível.' }
+ $paths=@('HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired','HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending')
+ $pending=@($paths | Where-Object { Test-Path $_ }).Count -gt 0
+ Write-Output ("Sinais comuns de reinicialização pendente: {0}. Outros motivos podem não aparecer aqui." -f $(if($pending){'sim'}else{'não identificados'}))
+ Write-Output 'Esta consulta não verifica se existem atualizações disponíveis.'
+} catch { Write-Output ("Falha ao consultar Windows: {0}" -f $_.Exception.Message); exit 1 }`
+  },
+  {
+    id: 'gpu_info', cat: 'gpu', safe: false, noBackup: true,
+    title: 'Ver placa de vídeo e driver',
+    desc: 'Mostra as placas detectadas, versão e data do driver e códigos de erro informados pelo Windows.',
+    apply: `
+$ErrorActionPreference='Stop'
+try {
+ $items=@(Get-CimInstance Win32_VideoController -ErrorAction Stop)
+ if($items.Count -eq 0){ Write-Output 'Nenhuma placa de vídeo identificada pelo Windows.' }
+ foreach($g in $items){ Write-Output ("Placa: {0} | Driver: {1} | Data: {2} | Código de dispositivo: {3}" -f $g.Name,$g.DriverVersion,$g.DriverDate,$g.ConfigManagerErrorCode) }
+ Write-Output 'O código 0 significa que o Windows não reportou erro; isso não testa a placa nem confirma que o driver está atualizado.'
+} catch { Write-Output ("Não foi possível consultar as placas: {0}" -f $_.Exception.Message); exit 1 }`
+  },
+  // Segurança: usa o antivírus já instalado no Windows, sem enviar arquivos a terceiros.
+  {
+    id: 'defender_status', cat: 'seguranca', safe: false, noBackup: true,
+    title: 'Verificar proteção do Microsoft Defender',
+    desc: 'Mostra estado da proteção, versão das assinaturas e data da última verificação.',
+    apply: `
+$ErrorActionPreference='Stop'
+if(-not (Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue)){ Write-Output 'Microsoft Defender indisponível neste PC.'; exit 1 }
+try {
+ $s=Get-MpComputerStatus -ErrorAction Stop
+ Write-Output ("Antivírus habilitado: {0} | Proteção em tempo real: {1} | Modo: {2}" -f $s.AntivirusEnabled,$s.RealTimeProtectionEnabled,$s.AMRunningMode)
+ Write-Output ("Assinaturas: {0} | Atualizadas: {1}" -f $s.AntivirusSignatureVersion,$s.AntivirusSignatureLastUpdated)
+ Write-Output ("Última verificação rápida: {0} | Completa: {1}" -f $s.QuickScanEndTime,$s.FullScanEndTime)
+} catch { Write-Output ("Não foi possível consultar o Defender: {0}" -f $_.Exception.Message); exit 1 }`
+  },
+  {
+    id: 'defender_threats', cat: 'seguranca', safe: false, noBackup: true,
+    title: 'Ver ameaças registradas pelo Defender',
+    desc: 'Exibe detecções registradas e caminhos disponíveis; histórico pode incluir ameaças antigas.',
+    apply: `
+$ErrorActionPreference='Stop'
+if(-not (Get-Command Get-MpThreatDetection -ErrorAction SilentlyContinue)){ Write-Output 'Histórico do Defender indisponível neste PC.'; exit 1 }
+try {
+ $items=@(Get-MpThreatDetection -ErrorAction Stop)
+ $known=@{}; if(Get-Command Get-MpThreat -ErrorAction SilentlyContinue){ foreach($threat in @(Get-MpThreat -ErrorAction SilentlyContinue)){ $known[[string]$threat.ThreatID]=$threat.ThreatName } }
+ if($items.Count -eq 0){ Write-Output 'Nenhuma detecção no histórico disponível. Isso não garante ausência de ameaças.' }
+ foreach($item in $items){ Write-Output ("Ameaça: {0} | ID: {1} | Detectada: {2} | Ação concluída: {3} | Estado: {4}" -f $known[[string]$item.ThreatID],$item.ThreatID,$item.InitialDetectionTime,$item.ActionSuccess,$item.ThreatStatusID); foreach($resource in $item.Resources){ Write-Output ("  Local informado: {0}" -f $resource) } }
+} catch { Write-Output ("Não foi possível consultar o histórico: {0}" -f $_.Exception.Message); exit 1 }`
+  },
+  {
+    id: 'defender_quick', cat: 'seguranca', safe: false, noBackup: true, confirm: true,
+    title: 'Iniciar verificação rápida do Defender',
+    desc: 'Solicita uma verificação rápida. O Defender pode colocar ameaças em quarentena conforme suas configurações.',
+    apply: `
+$ErrorActionPreference='Stop'
+if(-not (Get-Command Start-MpScan -ErrorAction SilentlyContinue)){ Write-Output 'Verificação do Defender indisponível neste PC.'; exit 1 }
+try { Start-MpScan -ScanType QuickScan -ErrorAction Stop; Write-Output 'Solicitação de verificação rápida concluída. Confira o estado e o histórico no Defender.' }
+catch { Write-Output ("Não foi possível iniciar a verificação: {0}" -f $_.Exception.Message); exit 1 }`
   }
+
 ];
+
+// Lote conservador: somente diagnóstico de disco, sem alterações automáticas.
+module.exports = catalog.map(t => ({ ...t, safe: t.id === 'saude' }));

@@ -200,3 +200,7 @@ button:disabled{opacity:.4;pointer-events:none}
 .flist .av i.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
 .flist .nm{flex:1;min-width:0}.flist .nm b{display:block}.flist .nm small{color:var(--mut);font-size:12px}
 .flist .fr button{padding:8px 12px;font-size:12px}
+
+/* Mantém todas as abas acessíveis em janelas menores. */
+.side{overflow-y:auto;overflow-x:hidden}
+.side a,.side-foot{flex-shrink:0}

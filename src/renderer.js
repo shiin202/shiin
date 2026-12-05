@@ -24,8 +24,31 @@ function go(p) {
   $$('.side a').forEach(a => a.classList.toggle('on', a.dataset.p === p));
   const a = $(`.side a[data-p="${p}"]`); $('.ind').style.top = a.offsetTop + 'px';
   $$('.page').forEach(s => s.classList.toggle('on', s.id === 'p-' + p));
+  if (p === 'gpu') refreshGpu();
 }
 $$('.side a').forEach(a => a.onclick = () => go(a.dataset.p));
+
+// ───────── Adaptadores gráficos ─────────
+async function refreshGpu() {
+  const box = $('#gpuList'); box.textContent = 'Consultando o Windows…';
+  try {
+    const result = await shiin.gpuList(); box.textContent = '';
+    if (!result.ok || !result.devices.length) { box.textContent = result.msg || 'Nenhuma placa de vídeo foi identificada.'; return; }
+    result.devices.forEach(d => {
+      const card = document.createElement('div'); card.className = 'card';
+      const name = document.createElement('h3'); name.textContent = d.name; card.appendChild(name);
+      const info = document.createElement('p'); info.className = 'muted';
+      const status = d.errorCode === 0 ? 'O Windows não informou erro neste dispositivo' : d.errorCode === null ? 'Estado do dispositivo indisponível' : `O Windows informou código de dispositivo ${d.errorCode}; consulte o Gerenciador de Dispositivos`;
+      info.textContent = `Fabricante: ${d.vendor || 'não identificado'} • Driver: ${d.driver || 'indisponível'} • Data: ${d.driverDate || 'indisponível'} • ${status}.`;
+      card.appendChild(info);
+      if (d.vendor) { const button = document.createElement('button'); button.className = 'ghost'; button.style.marginTop = '14px'; button.textContent = `Ver drivers ${d.vendor}`; button.onclick = async () => { if (!await shiin.gpuOpen(d.vendor)) toast('Não foi possível abrir o site do fabricante.', 'err'); }; card.appendChild(button); }
+      box.appendChild(card);
+    });
+  } catch { box.textContent = 'Não foi possível consultar as placas de vídeo.'; }
+}
+$('#gpuRefresh').onclick = refreshGpu;
+$('#gpuGraphics').onclick = () => shiin.gpuOpen('graphics').catch(() => toast('Não foi possível abrir as configurações.', 'err'));
+$('#gpuWindows').onclick = () => shiin.gpuOpen('windowsUpdate').catch(() => toast('Não foi possível abrir o Windows Update.', 'err'));
 
 // ───────── Console ─────────
 $('#consoleHead').onclick = () => $('#console').classList.toggle('open');
@@ -50,7 +73,7 @@ async function runTweak(id, mode = 'apply') {
   setBusy(-1);
   if (card) { card.classList.remove('running'); card.classList.remove('done'); void card.offsetWidth; card.classList.add('done'); }
   const t = TW.find(x => x.id === id);
-  if (t && t.hasUndo) { t.applied = mode !== 'undo'; renderCard(t); }
+  if (r && r.ok && t && t.hasUndo) { t.applied = mode !== 'undo'; renderCard(t); }
   return r;
 }
 
@@ -62,7 +85,7 @@ function renderCard(t) {
     ${t.hasUndo ? `<button class="ghost sm undo" ${t.applied ? '' : 'disabled'}>↩ Desfazer</button>` : ''}
     ${t.applied ? '<span class="badge">ATIVO</span>' : ''}</div>`;
   el.querySelector('h4').textContent = t.title; el.querySelector('p').textContent = t.desc;
-  el.querySelector('.go').onclick = () => runTweak(t.id, 'apply');
+  el.querySelector('.go').onclick = async () => { if (t.confirm && !await askBox('Iniciar verificação rápida? O Defender pode colocar ameaças em quarentena conforme as configurações do PC.')) return; await runTweak(t.id, 'apply'); };
   const u = el.querySelector('.undo'); if (u) u.onclick = () => runTweak(t.id, 'undo');
   return el;
 }
@@ -74,13 +97,14 @@ function renderCard(t) {
 
 $('#boostAll').onclick = async () => {
   const list = TW.filter(t => t.safe);
-  if (!await askBox(`O Shiin vai criar um ponto de restauração e aplicar ${list.length} otimizações seguras. Continuar?`)) return;
+  if (!await askBox(`O Shiin vai executar ${list.length} verificação de saúde dos discos. Continuar?`)) return;
   const b = $('#boostAll'); b.classList.add('working'); $('.boost-wrap').classList.add('working');
-  log('═════════ OTIMIZAÇÃO COMPLETA ═════════');
-  for (const t of list) await runTweak(t.id, 'apply');
+  log('═════════ VERIFICAÇÃO DO PC ═════════');
+  let ok = true;
+  try { for (const t of list) { const result = await runTweak(t.id, 'apply'); if (!result || !result.ok) { ok = false; break; } } } catch { ok = false; }
   b.classList.remove('working'); $('.boost-wrap').classList.remove('working');
-  log('═════════ PRONTO! Reinicie o PC para valer tudo. ═════════');
-  toast('PC otimizado! Reinicie para aplicar tudo. 🚀', 'ok');
+  log('═════════ VERIFICAÇÃO FINALIZADA ═════════');
+  toast(ok ? 'Verificação concluída. Confira os resultados no console.' : 'Não foi possível concluir a verificação. Confira o console.', ok ? 'ok' : 'err');
   loadDisks();
 };
 

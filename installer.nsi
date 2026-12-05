@@ -1,4 +1,4 @@
-Unicode true
+﻿Unicode true
 !include "MUI2.nsh"
 !include "FileFunc.nsh"
 
@@ -43,36 +43,135 @@ VIAddVersionKey "LegalCopyright" "Shiin"
 
 !insertmacro MUI_LANGUAGE "PortugueseBR"
 
+Var LogHandle
+Var StageDir
+Var BackupDir
+Var HadPrevious
+
+; O log é acrescentado para preservar tentativas anteriores.
+Function LogLine
+  Exch $0
+  ClearErrors
+  FileOpen $LogHandle "$TEMP\shiin-install.log" a
+  IfErrors log_done
+  FileWrite $LogHandle "$0$\r$\n"
+  FileClose $LogHandle
+  log_done:
+  Pop $0
+FunctionEnd
+
 Function .onInstSuccess
+  Push "Instalacao concluida."
+  Call LogLine
   IfSilent 0 +2
   Exec '"$INSTDIR\Shiin.exe"'
 FunctionEnd
 
 Function .onInit
   SetRegView 64
-  ; fecha o Shiin (e os processos filhos) e espera os arquivos serem liberados
-  StrCpy $R9 0
-  loop:
-    nsExec::Exec 'taskkill /F /T /IM Shiin.exe'
-    Sleep 1500
-    nsExec::ExecToStack 'cmd /c tasklist /FI "IMAGENAME eq Shiin.exe" | find /I "Shiin.exe"'
-    Pop $0
-    StrCmp $0 "0" 0 done
-    IntOp $R9 $R9 + 1
-    IntCmp $R9 10 done loop done
-  done:
+  Push "--- Shiin ${VERSION}: inicio ---"
+  Call LogLine
 FunctionEnd
 
 Section "Shiin (obrigatório)" SecMain
   SectionIn RO
   SetRegView 64
-  SetOverwrite on
-  ; apaga a versão antiga antes de copiar a nova (evita misturar arquivos)
-  RMDir /r "$INSTDIR\resources"
-  RMDir /r "$INSTDIR\locales"
-  SetOutPath "$INSTDIR"
+  StrCpy $StageDir "$INSTDIR.shiin-stage"
+  StrCpy $BackupDir "$INSTDIR.shiin-backup"
+  StrCpy $HadPrevious 0
+  Push "Destino: $INSTDIR"
+  Call LogLine
+  ; Nunca sobrescrever uma tentativa anterior: ela pode conter a recuperacao.
+  IfFileExists "$StageDir" fail_existing
+  IfFileExists "$BackupDir" fail_existing
+
+  ; Esperar ate que todos os processos fechem; falha ou tempo esgotado aborta.
+  StrCpy $R9 0
+  wait_process:
+    nsExec::ExecToStack 'powershell.exe -NoProfile -NonInteractive -Command "try { if (@(Get-Process -Name Shiin -ErrorAction SilentlyContinue).Count -gt 0) { exit 1 }; exit 0 } catch { exit 2 }"'
+    Pop $0
+    Pop $1
+    StrCmp $0 "0" process_closed
+    StrCmp $0 "1" 0 fail_wait
+    IntOp $R9 $R9 + 1
+    IntCmp $R9 60 fail_wait 0 fail_wait
+    Sleep 1000
+    Goto wait_process
+  process_closed:
+  Push "Processos encerrados; preparando copia completa."
+  Call LogLine
+
+  ClearErrors
+  SetOutPath "$StageDir"
   File /r "dist\win-unpacked\*.*"
   File "LEIA-ME.txt"
+  IfErrors fail_stage
+  IfFileExists "$StageDir\Shiin.exe" 0 fail_stage
+  IfFileExists "$StageDir\resources\app.asar" 0 fail_stage
+  IfFileExists "$StageDir\locales\*.*" 0 fail_stage
+  ; Uma tarefa agendada ou outro usuario pode reabrir o aplicativo durante a copia.
+  nsExec::ExecToStack 'powershell.exe -NoProfile -NonInteractive -Command "try { if (@(Get-Process -Name Shiin -ErrorAction SilentlyContinue).Count -gt 0) { exit 1 }; exit 0 } catch { exit 2 }"'
+  Pop $0
+  Pop $1
+  StrCmp $0 "0" 0 fail_stage
+  Push "Copia preparada; substituindo instalacao."
+  Call LogLine
+  ; Sair da pasta temporaria antes de renomear. As pastas ficam no mesmo volume.
+  SetOutPath "$TEMP"
+  IfFileExists "$INSTDIR\*.*" 0 move_new
+  ClearErrors
+  Rename "$INSTDIR" "$BackupDir"
+  IfErrors fail_rename_old
+  StrCpy $HadPrevious 1
+  move_new:
+  ClearErrors
+  Rename "$StageDir" "$INSTDIR"
+  IfErrors fail_rename_new
+  Push "Nova pasta instalada; backup anterior preservado em $BackupDir."
+  Call LogLine
+  Goto installed
+
+  fail_existing:
+    Push "ERRO: pasta .shiin-stage ou .shiin-backup ja existe; nada foi alterado."
+    Call LogLine
+    SetErrorLevel 1
+    Abort
+  fail_wait:
+    Push "ERRO: Shiin ainda aberto ou nao foi possivel verificar processos; nada foi alterado."
+    Call LogLine
+    SetErrorLevel 1
+    Abort
+  fail_stage:
+    Push "ERRO: copia incompleta; instalacao anterior preservada."
+    Call LogLine
+    SetOutPath "$TEMP"
+    RMDir /r "$StageDir"
+    SetErrorLevel 1
+    Abort
+  fail_rename_old:
+    Push "ERRO: nao foi possivel reservar instalacao antiga; preservada."
+    Call LogLine
+    RMDir /r "$StageDir"
+    SetErrorLevel 1
+    Abort
+  fail_rename_new:
+    Push "ERRO: nao foi possivel ativar nova instalacao; tentando restaurar backup."
+    Call LogLine
+    StrCmp $HadPrevious 1 0 restore_done
+    ClearErrors
+    Rename "$BackupDir" "$INSTDIR"
+    IfErrors restore_failed
+    Push "Backup restaurado."
+    Call LogLine
+    Goto restore_done
+  restore_failed:
+    Push "ERRO CRITICO: restaure manualmente a pasta .shiin-backup."
+    Call LogLine
+  restore_done:
+    SetErrorLevel 1
+    Abort
+  installed:
+  SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\Desinstalar.exe"
 
   CreateDirectory "$SMPROGRAMS\Shiin"
