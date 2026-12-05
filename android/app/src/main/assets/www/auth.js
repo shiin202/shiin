@@ -74,8 +74,10 @@
 
   const Shiin = window.ShiinAuth = { user: null, ready: false, onReady: [], onLock: [] };
   const fire = (list, ...a) => list.forEach(f => { try { f(...a); } catch (e) { console.error(e); } });
+  let profileSynced = false;
   function approve(u) {
     Shiin.user = u; gate.hidden = true;
+    if (!profileSynced && window.firebase && firebase.apps.length) { profileSynced = true; firebase.firestore().doc('profiles/' + u.uid).set({ nick: u.nick, nickLower: String(u.nick).toLowerCase() }, { merge: true }).catch(() => { profileSynced = false; }); }
     localStorage.setItem(CACHE_KEY, JSON.stringify({ ...u, ts: Date.now() }));
     if (!Shiin.ready) { Shiin.ready = true; fire(Shiin.onReady, u); }
     document.dispatchEvent(new CustomEvent('shiin-auth', { detail: u }));
@@ -172,6 +174,43 @@
     deleteCode: code => db.doc('codes/' + code).delete(),
     watchCodes: cb => db.collection('codes').onSnapshot(s => cb(s.docs.map(d => ({ id: d.id, ...d.data() }))), e => cb(null, e)),
     watchUsers: cb => db.collection('users').onSnapshot(s => cb(s.docs.map(d => ({ uid: d.id, ...d.data() }))), e => cb(null, e)),
-    setBlocked: (uid, blocked) => db.doc('users/' + uid).update({ blocked })
+    setBlocked: async (uid, blocked) => { await db.doc('users/' + uid).update({ blocked }); if (blocked) await db.doc('profiles/' + uid).delete().catch(() => {}); }
+  };
+
+  // ─── amigos ───
+  const TS = () => firebase.firestore.FieldValue.serverTimestamp();
+  const me = () => Shiin.user.uid;
+  Shiin.friends = {
+    search: async q => {
+      q = String(q || '').trim().toLowerCase(); if (q.length < 2) return [];
+      const s = await db.collection('profiles').where('nickLower', '>=', q).where('nickLower', '<=', q + '\uf8ff').limit(15).get();
+      return s.docs.filter(d => d.id !== me()).map(d => ({ uid: d.id, ...d.data() }));
+    },
+    request: (to, toNick) => db.doc(`friendReqs/${me()}_${to}`).set({ from: me(), fromNick: Shiin.user.nick, to, toNick, status: 'pending', at: TS() }),
+    accept: async r => {
+      const b = db.batch();
+      b.set(db.doc(`users/${me()}/friends/${r.from}`), { nick: r.fromNick, since: TS() });
+      b.set(db.doc(`users/${r.from}/friends/${me()}`), { nick: Shiin.user.nick, since: TS() });
+      await b.commit(); await db.doc(`friendReqs/${r.from}_${me()}`).delete();
+    },
+    drop: r => db.doc(`friendReqs/${r.from}_${r.to}`).delete(),
+    remove: async uid => { const b = db.batch(); b.delete(db.doc(`users/${me()}/friends/${uid}`)); b.delete(db.doc(`users/${uid}/friends/${me()}`)); await b.commit(); },
+    setPc: (pcId, pcName) => db.doc('profiles/' + me()).set({ nick: Shiin.user.nick, nickLower: String(Shiin.user.nick).toLowerCase(), pcId, pcName: String(pcName || 'PC').slice(0, 40), seen: TS() }, { merge: true }),
+    // cb({ friends:[{uid,nick,pcId,pcName,online}], incoming:[], outgoing:[] })
+    watch: cb => {
+      const st = { friends: [], incoming: [], outgoing: [] }, prof = {};
+      const emit = () => cb({ ...st, friends: st.friends.map(f => ({ ...f, ...(prof[f.uid] || {}) })) });
+      const loadProfiles = async () => {
+        await Promise.all(st.friends.map(async f => {
+          try { const d = await db.doc('profiles/' + f.uid).get(); const p = d.data() || {}; const seen = p.seen && p.seen.toMillis ? p.seen.toMillis() : 0;
+            prof[f.uid] = { pcId: p.pcId || '', pcName: p.pcName || '', online: Date.now() - seen < 4 * 60 * 1000 }; } catch {}
+        })); emit();
+      };
+      const u1 = db.collection(`users/${me()}/friends`).onSnapshot(s => { st.friends = s.docs.map(d => ({ uid: d.id, ...d.data() })); emit(); loadProfiles(); }, () => {});
+      const u2 = db.collection('friendReqs').where('to', '==', me()).onSnapshot(s => { st.incoming = s.docs.map(d => d.data()); emit(); }, () => {});
+      const u3 = db.collection('friendReqs').where('from', '==', me()).onSnapshot(s => { st.outgoing = s.docs.map(d => d.data()); emit(); }, () => {});
+      const t = setInterval(loadProfiles, 60000);
+      return () => { u1(); u2(); u3(); clearInterval(t); };
+    }
   };
 })();

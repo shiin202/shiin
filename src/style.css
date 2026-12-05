@@ -191,3 +191,12 @@ button:disabled{opacity:.4;pointer-events:none}
 .tbl .th{font-size:10.5px;letter-spacing:1.5px;text-transform:uppercase;color:var(--mut)}
 .tbl .good{color:var(--ok)}.tbl .bad{color:var(--c3)}.tbl .mut{color:var(--mut)}
 .tbl .mono{font-family:'Cascadia Code',Consolas,monospace;letter-spacing:1px}
+
+.navbadge{margin-left:auto;min-width:20px;height:20px;border-radius:10px;background:var(--c3);color:#fff;font-size:11px;display:grid;place-items:center;padding:0 6px;box-shadow:0 0 10px var(--c3)}
+.flist .fr{display:flex;align-items:center;gap:12px;padding:12px 4px;border-bottom:1px solid var(--line)}
+.flist .fr:last-child{border-bottom:0}
+.flist .av{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;font-weight:800;background:linear-gradient(135deg,var(--c1),var(--c2));color:#051018;flex:none;position:relative}
+.flist .av i{position:absolute;right:-1px;bottom:-1px;width:12px;height:12px;border-radius:50%;border:2px solid #0b0e22;background:#555}
+.flist .av i.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.flist .nm{flex:1;min-width:0}.flist .nm b{display:block}.flist .nm small{color:var(--mut);font-size:12px}
+.flist .fr button{padding:8px 12px;font-size:12px}

@@ -2,6 +2,10 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
+    function isActive() {
+      return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.blocked == false;
+    }
     function isAdmin() {
       return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid))
         && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('role', '') == 'admin';
@@ -22,6 +26,34 @@ service cloud.firestore {
       allow update: if isAdmin() || (signedIn() && request.auth.uid == uid
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nick']));
       allow delete: if isAdmin();
+
+      // Lista de amigos: cada um lê a sua. Para adicionar precisa existir um pedido entre os dois.
+      match /friends/{fid} {
+        allow read: if signedIn() && request.auth.uid == uid;
+        allow create: if isActive() && request.resource.data.keys().hasOnly(['nick', 'since']) && (
+          (request.auth.uid == uid && (exists(/databases/$(database)/documents/friendReqs/$(fid + '_' + uid)) || exists(/databases/$(database)/documents/friendReqs/$(uid + '_' + fid))))
+          || (request.auth.uid == fid && exists(/databases/$(database)/documents/friendReqs/$(uid + '_' + fid))));
+        allow delete: if signedIn() && (request.auth.uid == uid || request.auth.uid == fid);
+      }
+    }
+
+    // Perfil público (só nick e PC): visível para quem tem conta ativa, para a busca de amigos.
+    match /profiles/{uid} {
+      allow read: if isActive();
+      allow create, update: if isActive() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['nick', 'nickLower', 'pcId', 'pcName', 'seen']);
+      allow delete: if isAdmin() || (signedIn() && request.auth.uid == uid);
+    }
+
+    // Pedidos de amizade: id = deQuem_paraQuem.
+    match /friendReqs/{rid} {
+      allow read: if signedIn() && (resource.data.from == request.auth.uid || resource.data.to == request.auth.uid);
+      allow create: if isActive() && request.resource.data.from == request.auth.uid
+        && rid == request.auth.uid + '_' + request.resource.data.to
+        && request.resource.data.to != request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.keys().hasOnly(['from', 'fromNick', 'to', 'toNick', 'status', 'at']);
+      allow delete: if signedIn() && (resource.data.from == request.auth.uid || resource.data.to == request.auth.uid);
     }
   }
 }

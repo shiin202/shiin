@@ -92,3 +92,24 @@ header{text-align:center;margin:10px 0 22px}
 .hello button{margin-left:8px;background:rgba(255,255,255,.08);border:1px solid var(--line);border-radius:10px;padding:5px 10px;font-size:12px}
 #authGate{touch-action:pan-y}
 @media (max-height:520px){#tools{display:grid;grid-template-columns:repeat(2,auto);bottom:16px;right:80px}}
+
+.badge{display:inline-grid;place-items:center;min-width:20px;height:20px;border-radius:10px;background:var(--c3);color:#fff;font-size:11px;padding:0 6px;margin-left:6px;vertical-align:middle;letter-spacing:0}
+.srow{display:flex;gap:8px}.srow .in{flex:1}.srow button{padding:0 18px;border-radius:14px}
+.flist .fr{display:flex;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid var(--line)}
+.flist .fr:last-child{border-bottom:0}
+.flist .av{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;font-weight:800;background:linear-gradient(135deg,var(--c1),var(--c2));color:#051018;flex:none;position:relative}
+.flist .av i{position:absolute;right:-1px;bottom:-1px;width:12px;height:12px;border-radius:50%;border:2px solid #0b0e22;background:#555}
+.flist .av i.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.flist .nm{flex:1;min-width:0}.flist .nm b{display:block;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.flist .nm small{color:var(--mut);font-size:11.5px}
+.flist .fr button{padding:8px 11px;border-radius:10px;font-size:12px;font-weight:800;background:rgba(255,255,255,.08)}
+.flist .fr button.p{background:linear-gradient(90deg,var(--c1),var(--c2));color:#051018}
+.flist .fr button.r{background:rgba(255,46,136,.2);color:var(--c3)}
+.flist .tag{font-size:11px;color:var(--mut)}.flist .good{color:var(--ok)}.flist .bad{color:var(--c3)}
+.flist h4{font-size:11px;letter-spacing:2px;color:var(--c1);margin:14px 0 2px;text-transform:uppercase}
+#adminPage{position:fixed;inset:0;z-index:20;background:var(--bg);overflow-y:auto;padding:max(18px,env(safe-area-inset-top)) 16px 30px;touch-action:pan-y;animation:slide .3s}
+#adminPage .sh{margin-bottom:14px;font-size:18px}
+.stats{display:flex;gap:8px;margin-bottom:14px}.stats div{flex:1;text-align:center;padding:12px 4px;border-radius:14px;background:var(--panel);border:1px solid var(--line)}
+.stats b{display:block;font-size:26px;background:linear-gradient(90deg,var(--c1),var(--c2));-webkit-background-clip:text;color:transparent}.stats span{font-size:10.5px;color:var(--mut)}
+.newcode{display:flex;align-items:center;gap:10px;margin-top:12px;padding:12px;border-radius:14px;background:rgba(45,255,154,.08);border:1px solid rgba(45,255,154,.4)}
+.newcode span{flex:1;font:800 17px monospace;letter-spacing:1px;color:var(--ok);user-select:text;-webkit-user-select:text}
+.newcode button{background:var(--ok);color:#051018;font-weight:800;border-radius:10px;padding:8px 12px}

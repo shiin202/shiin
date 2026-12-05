@@ -31,6 +31,20 @@
     <p class="msg" id="msg"></p>
   </section>
 
+  <section class="card" id="adminCard" hidden>
+    <h3>👑 Painel do Dono</h3>
+    <button class="primary wide" id="openAdmin" style="margin-top:0">ABRIR PAINEL</button>
+  </section>
+
+  <section class="card">
+    <h3>👥 Amigos <b class="badge" id="reqBadge" hidden>0</b></h3>
+    <div class="srow"><input id="fSearch" class="in" placeholder="Procurar pelo nick" autocomplete="off" style="margin:0"><button class="primary" id="fSearchBtn">🔍</button></div>
+    <div id="fResults" class="flist"></div>
+    <div id="fIn" class="flist"></div>
+    <div id="fList" class="flist"><p class="hint">Nenhum amigo ainda. Procure pelo nick.</p></div>
+    <div id="fOut" class="flist"></div>
+  </section>
+
   <section class="card" id="savedCard" hidden>
     <h3>Meus PCs</h3>
     <div id="saved"></div>
@@ -98,6 +112,20 @@
     <button class="opt" data-q="700000,2,20">Economia (4G)</button>
     <p class="hint">Trackpad: arraste para mover o mouse, toque para clicar, toque com 2 dedos para botão direito, segure e arraste para arrastar, 2 dedos arrastando = rolar, pinça = zoom.</p>
   </div>
+</div>
+
+<!-- painel do dono -->
+<div id="adminPage" hidden>
+  <div class="sh"><b>👑 Painel do Dono</b><button id="closeAdmin">✕</button></div>
+  <div class="stats"><div><b id="stUsers">0</b><span>contas</span></div><div><b id="stBlocked">0</b><span>bloqueadas</span></div><div><b id="stFree">0</b><span>códigos livres</span></div></div>
+  <section class="card">
+    <h3>Novo código de acesso</h3>
+    <input id="codeNote" class="in" placeholder="Para quem é? (opcional)" maxlength="40" style="margin-top:0">
+    <button class="primary wide" id="newCode">GERAR CÓDIGO</button>
+    <div class="newcode" id="newCodeBox" hidden><span id="newCodeTxt"></span><button id="shareCode">Enviar</button></div>
+  </section>
+  <section class="card"><h3>Contas</h3><div id="userList" class="flist"></div></section>
+  <section class="card"><h3>Códigos</h3><div id="codeList" class="flist"></div></section>
 </div>
 
 <div class="modal" id="ask" hidden><div class="mbox"><p id="askTxt"></p><div class="row"><button class="ghost" id="askNo">Cancelar</button><button class="primary" id="askYes">OK</button></div></div></div>

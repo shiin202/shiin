@@ -29,6 +29,7 @@
   <a data-p="input"><i>⌖</i><span>Input Lag</span></a>
   <a data-p="rede"><i>📡</i><span>Rede & Ping</span></a>
   <a data-p="remoto"><i>⧉</i><span>Acesso Remoto</span></a>
+  <a data-p="amigos"><i>👥</i><span>Amigos</span><b class="navbadge" id="reqBadge" hidden>0</b></a>
   <a data-p="dono" id="navDono" hidden><i>👑</i><span>Painel do Dono</span></a>
   <div class="side-foot">
     <div class="me"><b id="meNick">—</b><small id="meEmail"></small><button class="ghost sm" id="logoutBtn">Sair da conta</button></div>
@@ -104,6 +105,19 @@
       <div class="row"><button class="ghost" id="hostSend">📤 Enviar arquivos</button><button class="ghost" onclick="shiin.showFolder()">📂 Recebidos</button><button class="danger" id="hostEnd">Encerrar</button></div>
     </div>
     <div class="card"><h3>Transferências</h3><div id="xfers" class="xfers"><p class="muted">Nenhuma ainda. Arquivos recebidos vão para Downloads › Shiin Recebidos.</p></div></div>
+  </section>
+
+  <!-- AMIGOS -->
+  <section class="page" id="p-amigos">
+    <div class="ph"><h2>Amigos</h2><p>Encontre quem usa o Shiin pelo nick e conecte no PC dos seus amigos com um clique.</p></div>
+    <div class="card">
+      <h3>Procurar pelo nick</h3>
+      <div class="row" style="margin-top:0"><input id="fSearch" class="passin" placeholder="Digite o nick (mín. 2 letras)" style="flex:1;margin:0" autocomplete="off"><button class="primary" id="fSearchBtn">Procurar</button></div>
+      <div id="fResults" class="flist"></div>
+    </div>
+    <div class="card" id="fInCard" hidden><h3>Pedidos de amizade</h3><div id="fIn" class="flist"></div></div>
+    <div class="card"><h3>Meus amigos</h3><div id="fList" class="flist"><p class="muted">Nenhum amigo ainda. Procure pelo nick acima.</p></div></div>
+    <div class="card" id="fOutCard" hidden><h3>Pedidos enviados</h3><div id="fOut" class="flist"></div></div>
   </section>
 
   <!-- PAINEL DO DONO -->
@@ -183,5 +197,6 @@
 <script src="remote.js"></script>
 <script src="update.js"></script>
 <script src="dono.js"></script>
+<script src="amigos.js"></script>
 </body>
 </html>

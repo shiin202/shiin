@@ -11,11 +11,15 @@ let view = null;    // sessão em que EU estou acessando outro PC
 
 // ───────── Conexão com o servidor de IDs ─────────
 function netState(cls, txt) { const n = $('#netState'); n.className = 'net ' + cls; n.lastChild.textContent = txt; }
+function heartbeat() { try { if (ShiinAuth.user && ShiinAuth.friends && peer && peer.open) ShiinAuth.friends.setPc(myId, window.myHost || 'PC').catch(() => {}); } catch {} }
+setInterval(heartbeat, 2 * 60 * 1000);
+window.connectTo = id => { go('remoto'); $('#remoteId').value = fmtId(id); connect(); };
+
 function startPeer() {
   localStorage.shiinId = myId;
   $('#myId').textContent = fmtId(myId);
   peer = new Peer(PREFIX + myId, { config: ICE, debug: 1 });
-  peer.on('open', () => { idRetries = 0; localStorage.shiinIdOk = '1'; netState('on', 'Online — pronto para conexões'); });
+  peer.on('open', () => { idRetries = 0; localStorage.shiinIdOk = '1'; netState('on', 'Online — pronto para conexões'); heartbeat(); });
   peer.on('disconnected', () => { netState('', 'Reconectando…'); setTimeout(() => !peer.destroyed && peer.reconnect(), 2000); });
   peer.on('error', err => {
     if (err.type === 'unavailable-id') { // o servidor ainda segura o ID da sessão anterior: espera e tenta o MESMO ID

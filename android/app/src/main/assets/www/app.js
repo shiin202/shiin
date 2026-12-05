@@ -392,8 +392,82 @@ function fileData(d) {
 window.onBack = () => {
   if (!$('#authGate')?.hidden) return false;
   if (!$('#ask').hidden) { $('#ask').hidden = true; return true; }
+  if (!$('#adminPage').hidden) { $('#adminPage').hidden = true; return true; }
   if ($$('.sheet').some(s => !s.hidden) || !$('#tools').hidden) { closePanels(); return true; }
   if (!$('#keys').hidden) { $('#keys').hidden = true; kb.blur(); return true; }
   if (sess) { ask('Encerrar a sessão?').then(ok => ok && endSession(false)); return true; }
   return false;
 };
+
+// ═════════ Amigos ═════════
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const avatar = (n, on) => `<div class="av">${esc(String(n || '?')[0].toUpperCase())}${on === undefined ? '' : `<i class="${on ? 'on' : ''}"></i>`}</div>`;
+let fs = { friends: [], incoming: [], outgoing: [] }, unF = null;
+function drawFriends() {
+  const { friends, incoming, outgoing } = fs;
+  $('#reqBadge').hidden = !incoming.length; $('#reqBadge').textContent = incoming.length;
+  $('#fIn').innerHTML = incoming.length ? '<h4>Pedidos de amizade</h4>' + incoming.map(r => `<div class="fr">${avatar(r.fromNick)}<div class="nm"><b>${esc(r.fromNick)}</b><small>quer ser seu amigo</small></div><button class="p" data-acc="${esc(r.from)}">Aceitar</button><button class="r" data-dec="${esc(r.from)}">✕</button></div>`).join('') : '';
+  $('#fOut').innerHTML = outgoing.length ? '<h4>Pedidos enviados</h4>' + outgoing.map(r => `<div class="fr">${avatar(r.toNick)}<div class="nm"><b>${esc(r.toNick)}</b><small>aguardando</small></div><button data-can="${esc(r.to)}">Cancelar</button></div>`).join('') : '';
+  $('#fList').innerHTML = friends.length ? '<h4>Meus amigos</h4>' + [...friends].sort((a, b) => (b.online - a.online) || a.nick.localeCompare(b.nick)).map(f => `<div class="fr">${avatar(f.nick, !!f.online)}
+    <div class="nm"><b>${esc(f.nick)}</b><small>${f.online ? '🟢 Online' : '⚫ Offline'}${f.pcId ? ' • ' + esc(fmtId(f.pcId)) : ''}</small></div>
+    ${f.pcId ? `<button class="p" data-con="${esc(f.pcId)}">Conectar</button>` : ''}<button class="r" data-rem="${esc(f.uid)}">✕</button></div>`).join('') : '<p class="hint">Nenhum amigo ainda. Procure pelo nick.</p>';
+  $$('[data-acc]').forEach(b => b.onclick = () => ShiinAuth.friends.accept(incoming.find(r => r.from === b.dataset.acc)).then(() => toast('Agora vocês são amigos!', 'ok')).catch(e => toast(e.message, 'err')));
+  $$('[data-dec]').forEach(b => b.onclick = () => ShiinAuth.friends.drop(incoming.find(r => r.from === b.dataset.dec)));
+  $$('[data-can]').forEach(b => b.onclick = () => ShiinAuth.friends.drop(outgoing.find(r => r.to === b.dataset.can)));
+  $$('[data-con]').forEach(b => b.onclick = () => { const saved = store.get('pcs', []).find(p => p.id === b.dataset.con); connect(b.dataset.con, saved ? saved.pass : ''); });
+  $$('[data-rem]').forEach(b => b.onclick = async () => { const f = friends.find(x => x.uid === b.dataset.rem); if (await ask(`Remover ${f.nick} dos amigos?`)) ShiinAuth.friends.remove(f.uid); });
+}
+async function searchFriends() {
+  const q = $('#fSearch').value; if (q.trim().length < 2) return toast('Digite pelo menos 2 letras.', 'err');
+  $('#fResults').innerHTML = '<p class="hint">Procurando…</p>';
+  try {
+    const list = await ShiinAuth.friends.search(q);
+    const st = uid => fs.friends.some(f => f.uid === uid) ? 'Já é amigo' : fs.outgoing.some(r => r.to === uid) ? 'Pedido enviado' : fs.incoming.some(r => r.from === uid) ? 'Te mandou pedido' : '';
+    $('#fResults').innerHTML = list.length ? '<h4>Resultado</h4>' + list.map(u => `<div class="fr">${avatar(u.nick)}<div class="nm"><b>${esc(u.nick)}</b><small>usa o Shiin</small></div>${st(u.uid) ? `<span class="tag">${st(u.uid)}</span>` : `<button class="p" data-add="${esc(u.uid)}" data-nick="${esc(u.nick)}">Adicionar</button>`}</div>`).join('') : '<p class="hint">Ninguém encontrado.</p>';
+    $$('[data-add]').forEach(b => b.onclick = () => ShiinAuth.friends.request(b.dataset.add, b.dataset.nick).then(() => { b.outerHTML = '<span class="tag">Pedido enviado</span>'; toast('Pedido enviado!', 'ok'); }).catch(e => toast(e.message, 'err')));
+  } catch (e) { $('#fResults').innerHTML = `<p class="hint">Erro: ${esc(e.message)}</p>`; }
+}
+$('#fSearchBtn').onclick = searchFriends;
+$('#fSearch').onkeydown = e => { if (e.key === 'Enter') searchFriends(); };
+
+// ═════════ Painel do Dono (só conta de dono) ═════════
+let adm = { users: [], codes: [], on: false };
+const when = t => t && t.toDate ? t.toDate().toLocaleDateString('pt-BR') : '—';
+function drawAdmin() {
+  const { users, codes } = adm;
+  $('#stUsers').textContent = users.length; $('#stBlocked').textContent = users.filter(u => u.blocked).length; $('#stFree').textContent = codes.filter(c => !c.usedBy).length;
+  const me = ShiinAuth.user && ShiinAuth.user.uid;
+  $('#userList').innerHTML = users.length ? [...users].sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0)).map(u => `<div class="fr">${avatar(u.nick)}
+    <div class="nm"><b>${esc(u.nick)}${u.role === 'admin' ? ' 👑' : ''}</b><small>${esc(u.email)} • <span class="${u.blocked ? 'bad' : 'good'}">${u.blocked ? 'Bloqueado' : 'Liberado'}</span></small></div>
+    ${u.uid === me ? '' : `<button class="${u.blocked ? 'p' : 'r'}" data-blk="${esc(u.uid)}" data-b="${u.blocked ? 0 : 1}">${u.blocked ? 'Liberar' : 'Bloquear'}</button>`}</div>`).join('') : '<p class="hint">Nenhuma conta.</p>';
+  $('#codeList').innerHTML = codes.length ? [...codes].sort((a, b) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0)).map(c => { const u = c.usedBy && users.find(x => x.uid === c.usedBy);
+    return `<div class="fr"><div class="nm"><b style="font-family:monospace">${esc(c.id)}</b><small>${esc(c.note || '—')} • ${when(c.createdAt)} • ${c.usedBy ? 'usado por ' + esc(u ? u.nick : c.usedEmail || 'alguém') : '<span class="good">livre</span>'}</small></div>
+    ${c.usedBy ? '' : `<button class="p" data-sh="${esc(c.id)}">Enviar</button><button class="r" data-del="${esc(c.id)}">✕</button>`}</div>`; }).join('') : '<p class="hint">Nenhum código ainda.</p>';
+  $$('[data-blk]').forEach(b => b.onclick = async () => { const u = users.find(x => x.uid === b.dataset.blk), block = b.dataset.b === '1';
+    if (block && !await ask(`Bloquear ${u.nick}? Ele perde o acesso na hora.`)) return;
+    ShiinAuth.admin.setBlocked(u.uid, block).then(() => toast(`${u.nick} ${block ? 'bloqueado' : 'liberado'}.`, 'ok')).catch(e => toast(e.message, 'err')); });
+  $$('[data-sh]').forEach(b => b.onclick = () => shareCode(b.dataset.sh));
+  $$('[data-del]').forEach(b => b.onclick = async () => { if (await ask(`Apagar o código ${b.dataset.del}?`)) ShiinAuth.admin.deleteCode(b.dataset.del).catch(e => toast(e.message, 'err')); });
+}
+function shareCode(code) {
+  const text = `Seu código de acesso do Shiin: ${code}\nPC: https://github.com/shiin202/shiin/raw/updates/Shiin-Instalador.exe\nCelular: https://github.com/shiin202/shiin/raw/android/Shiin.apk`;
+  if (navigator.share) navigator.share({ text }).catch(() => {}); else { navigator.clipboard && navigator.clipboard.writeText(text); toast('Copiado!', 'ok'); }
+}
+$('#openAdmin').onclick = () => {
+  $('#adminPage').hidden = false;
+  if (!adm.on) { adm.on = true;
+    ShiinAuth.admin.watchUsers(l => { if (l) { adm.users = l; drawAdmin(); } });
+    ShiinAuth.admin.watchCodes(l => { if (l) { adm.codes = l; drawAdmin(); } }); }
+};
+$('#closeAdmin').onclick = () => { $('#adminPage').hidden = true; };
+$('#newCode').onclick = async () => {
+  $('#newCode').disabled = true;
+  try { const code = await ShiinAuth.admin.newCode($('#codeNote').value.trim()); $('#newCodeTxt').textContent = code; $('#newCodeBox').hidden = false; $('#codeNote').value = ''; toast('Código criado!', 'ok'); }
+  catch (e) { toast('Erro: ' + e.message, 'err'); }
+  $('#newCode').disabled = false;
+};
+$('#shareCode').onclick = () => shareCode($('#newCodeTxt').textContent);
+
+ShiinAuth.onReady.push(() => { if (unF) unF(); unF = ShiinAuth.friends.watch(s => { const b = fs.incoming.length; fs = s; drawFriends(); if (s.incoming.length > b) toast(`👥 Pedido de amizade de ${s.incoming[s.incoming.length - 1].fromNick}`, 'ok'); }); });
+document.addEventListener('shiin-auth', e => { $('#adminCard').hidden = e.detail.role !== 'admin'; });
+ShiinAuth.onLock.push(() => { if (unF) unF(); unF = null; $('#adminCard').hidden = true; $('#adminPage').hidden = true; });
