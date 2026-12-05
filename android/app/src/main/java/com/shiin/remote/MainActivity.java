@@ -27,7 +27,12 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import androidx.core.content.FileProvider;
 import androidx.webkit.WebViewAssetLoader;
+
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -134,7 +139,65 @@ public class MainActivity extends Activity {
         }
     }
 
+    private String pendingApk;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (pendingApk != null && Build.VERSION.SDK_INT >= 26 && getPackageManager().canRequestPackageInstalls()) {
+            String f = pendingApk; pendingApk = null; openInstaller(new File(f));
+        }
+    }
+
+    private void js(String code) { runOnUiThread(() -> web.evaluateJavascript(code, null)); }
+
+    private void openInstaller(File apk) {
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            pendingApk = apk.getAbsolutePath();
+            js("window.onUpd && window.onUpd('perm')");
+            startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+            return;
+        }
+        Uri u = FileProvider.getUriForFile(this, "com.shiin.remote.files", apk);
+        Intent i = new Intent(Intent.ACTION_VIEW);
+        i.setDataAndType(u, "application/vnd.android.package-archive");
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(i);
+        js("window.onUpd && window.onUpd('install')");
+    }
+
     class Bridge {
+        @JavascriptInterface
+        public void installUpdate(String url) {
+            new Thread(() -> {
+                try {
+                    File dir = new File(getCacheDir(), "updates"); dir.mkdirs();
+                    File out = new File(dir, "Shiin.apk");
+                    HttpURLConnection c = null; String u = url;
+                    for (int r = 0; r < 5; r++) { // segue redirecionamentos do GitHub
+                        c = (HttpURLConnection) new URL(u).openConnection();
+                        c.setInstanceFollowRedirects(false); c.setConnectTimeout(20000); c.setReadTimeout(30000);
+                        int code = c.getResponseCode();
+                        if (code >= 300 && code < 400) { u = new URL(new URL(u), c.getHeaderField("Location")).toString(); c.disconnect(); continue; }
+                        if (code != 200) throw new Exception("HTTP " + code);
+                        break;
+                    }
+                    long total = c.getContentLengthLong(), got = 0; int last = -1;
+                    try (InputStream in = c.getInputStream(); OutputStream os = new FileOutputStream(out)) {
+                        byte[] b = new byte[65536]; int n;
+                        while ((n = in.read(b)) > 0) {
+                            os.write(b, 0, n); got += n;
+                            int p = total > 0 ? (int) (got * 100 / total) : -1;
+                            if (p != last) { last = p; js("window.onUpd && window.onUpd('progress'," + p + ")"); }
+                        }
+                    }
+                    runOnUiThread(() -> openInstaller(out));
+                } catch (Exception e) {
+                    js("window.onUpd && window.onUpd('error'," + org.json.JSONObject.quote(String.valueOf(e.getMessage())) + ")");
+                }
+            }).start();
+        }
+
         @JavascriptInterface
         public String getVersion() {
             try { PackageInfo p = getPackageManager().getPackageInfo(getPackageName(), 0); return p.versionName; }

@@ -50,12 +50,30 @@ function savePc(id, name, pass) {
   list.unshift({ id, name, pass: pass || '' }); store.set('pcs', list.slice(0, 10)); drawSaved();
 }
 
+// atualização do app: baixa e abre o instalador sozinho
+function showUpdate(v) {
+  $('#updBanner').hidden = false;
+  $('#updTxt').textContent = `⟳ Nova versão ${v.version} do app`;
+  const go = () => {
+    $('#updGo').disabled = true; $('#updTxt').textContent = 'Baixando atualização…';
+    const url = v.apk + (v.apk.includes('?') ? '&' : '?') + 't=' + Date.now();
+    if (A.installUpdate) A.installUpdate(url); else A.openUrl(v.apk);
+  };
+  $('#updGo').onclick = go;
+  if (!store.get('updAsked_' + v.version, false)) { store.set('updAsked_' + v.version, true); setTimeout(go, 1500); }
+}
+window.onUpd = (st, x) => {
+  if (st === 'progress') $('#updTxt').textContent = x >= 0 ? `Baixando atualização… ${x}%` : 'Baixando atualização…';
+  if (st === 'perm') { $('#updTxt').textContent = 'Permita "instalar apps" para o Shiin e volte aqui.'; toast('Ative "Permitir desta fonte" e volte para o Shiin.'); }
+  if (st === 'install') { $('#updTxt').textContent = 'Toque em Instalar para atualizar.'; $('#updGo').disabled = false; }
+  if (st === 'error') { $('#updTxt').textContent = 'Falha ao baixar. Toque para tentar de novo.'; $('#updGo').disabled = false; toast('Erro na atualização: ' + x, 'err'); }
+};
 // atualização do app
 fetch(APP_UPDATE_URL + '?t=' + Date.now()).then(r => r.ok ? r.json() : null).then(v => {
   if (!v || !v.version) return;
   const cur = A.getVersion().split('.').map(Number), nv = String(v.version).split('.').map(Number);
   const newer = nv.some((n, i) => { for (let j = 0; j < i; j++) if (nv[j] !== (cur[j] || 0)) return false; return n > (cur[i] || 0); });
-  if (newer) { $('#updBanner').hidden = false; $('#updGo').onclick = () => A.openUrl(v.apk); }
+  if (newer) showUpdate(v);
 }).catch(() => {});
 
 // ───────── Conexão com o servidor de IDs ─────────
