@@ -3,6 +3,17 @@ plugins { id 'com.android.application' }
 def ksFile = file('shiin.jks')
 def ksPass = System.getenv('SHIIN_KS_PASS')
 
+// Falha antes de publicar se a chave não for a do aplicativo já distribuído.
+if (gradle.startParameter.taskNames.any { it.toLowerCase().contains('release') }) {
+  if (!ksFile.exists() || !ksPass) throw new GradleException('Chave de release ausente.')
+  def ks = java.security.KeyStore.getInstance('JKS')
+  ksFile.withInputStream { ks.load(it, ksPass.toCharArray()) }
+  def cert = ks.getCertificate('shiin')
+  if (cert == null) throw new GradleException('Alias de assinatura não encontrado.')
+  def sha = java.security.MessageDigest.getInstance('SHA-256').digest(cert.encoded).collect { String.format('%02x', it & 0xff) }.join()
+  if (sha != '05a058071beacf96833d7235db8b7a3d6adfdcb3210ef4b1c0465703725ee999') throw new GradleException('Chave incompatível com o APK publicado.')
+}
+
 android {
   namespace 'com.shiin.remote'
   compileSdk 34
@@ -11,7 +22,7 @@ android {
     minSdk 24
     targetSdk 34
     versionCode = Integer.parseInt(System.getenv("GITHUB_RUN_NUMBER") ?: "1") + 100
-    versionName "1.2.0"
+    versionName "1.2.1"
   }
   signingConfigs {
     shiin {
@@ -23,7 +34,7 @@ android {
   buildTypes {
     release {
       minifyEnabled false
-      signingConfig = (ksFile.exists() && ksPass) ? signingConfigs.shiin : signingConfigs.debug
+      signingConfig = (ksFile.exists() && ksPass) ? signingConfigs.shiin : null
     }
   }
   compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
