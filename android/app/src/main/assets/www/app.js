@@ -135,7 +135,7 @@ function onData(d, giveUp) {
     case 'bye': endSession(true, 'O PC encerrou a sessão.'); break;
     case 'tweaks': sess.tweaks = d.list || []; drawTweaks(); break;
     case 'tlog': { const l = $('#optLog'); l.textContent += d.line + '\n'; l.scrollTop = l.scrollHeight; break; }
-    case 'tdone': { const t = sess.tweaks.find(x => x.id === d.id); if (t) t.applied = d.applied; drawTweaks(); if (sess.waitT) { sess.waitT(); sess.waitT = null; } break; }
+    case 'tdone': { const t = sess.tweaks.find(x => x.id === d.id); if (t && d.ok) t.applied = d.applied; const pending = sess.waitT; if (pending && pending.id === d.id) { clearTimeout(pending.timer); sess.waitT = null; pending.resolve(!!d.ok); } drawTweaks(); if (!d.ok) toast('Não foi possível concluir a ação.', 'err'); break; }
     default: fileData(d);
   }
 }
@@ -151,6 +151,7 @@ function endSession(silent, msg) {
   if (!sess) return;
   const s = sess; sess = null;
   clearInterval(s.pinger);
+  if (s.waitT) { clearTimeout(s.waitT.timer); s.waitT.resolve(false); s.waitT = null; }
   s.downs.forEach(k => { try { s.conn.send({ t: 'k', vk: k, e: 0, up: true }); } catch {} });
   if (!silent) try { s.conn.send({ t: 'bye' }); } catch {}
   setTimeout(() => { try { s.conn.close(); } catch {} try { s.call && s.call.close(); } catch {} }, 300);
@@ -324,38 +325,50 @@ $$('.opt').forEach(o => o.onclick = () => { setQ(o.dataset.q); toast('Qualidade:
 function autoQuality() {
   const saved = store.get('q', null);
   const cell = navigator.connection && /cellular/.test(navigator.connection.type || '');
-  setTimeout(() => setQ(saved || (cell ? '700000,2,20' : '5000000,1,30')), 1500);
+  setTimeout(() => setQ(saved || (cell ? '700000,2,20' : '8000000,1,30')), 1500);
 }
 
 // otimizações remotas
-const CATS = { limpeza: 'Limpeza', discos: 'Discos', desempenho: 'Desempenho', input: 'Input Lag', rede: 'Rede & Ping' };
+const CATS = { limpeza: 'Limpeza', discos: 'Discos', desempenho: 'Desempenho', input: 'Input Lag', rede: 'Rede & Ping', seguranca: 'Segurança', diagnostico: 'Diagnóstico', gpu: 'Placa de vídeo' };
 function drawTweaks() {
   const box = $('#optList'); box.innerHTML = '';
   if (!sess || !sess.tweaks.length) { box.innerHTML = '<p class="hint">Atualize o Shiin do PC para a versão 1.2.0 para usar as otimizações pelo celular.</p>'; return; }
-  Object.keys(CATS).forEach(cat => {
+  [...new Set([...Object.keys(CATS), ...sess.tweaks.map(t => t.cat)])].forEach(cat => {
     const items = sess.tweaks.filter(t => t.cat === cat); if (!items.length) return;
-    const h = document.createElement('div'); h.className = 'cat'; h.textContent = CATS[cat]; box.appendChild(h);
+    const h = document.createElement('div'); h.className = 'cat'; h.textContent = CATS[cat] || cat || 'Outras'; box.appendChild(h);
     items.forEach(t => {
       const el = document.createElement('div'); el.className = 'tw'; el.dataset.id = t.id;
       el.innerHTML = `<b></b><p></p><div class="r"><button class="ap">${t.hasUndo ? 'Aplicar' : 'Executar'}</button>${t.hasUndo ? `<button class="un" ${t.applied ? '' : 'disabled style="opacity:.4"'}>Desfazer</button>` : ''}${t.applied ? '<span class="bd">ATIVO</span>' : ''}</div>`;
       el.querySelector('b').textContent = t.title; el.querySelector('p').textContent = t.desc;
-      el.querySelector('.ap').onclick = () => runRemote(t.id, 'apply');
+      el.querySelector('.ap').onclick = async () => { if (t.confirm && !await ask('Iniciar verificação rápida? O Defender do PC pode colocar ameaças em quarentena.')) return; await runRemote(t.id, 'apply'); };
       const u = el.querySelector('.un'); if (u) u.onclick = () => runRemote(t.id, 'undo');
       box.appendChild(el);
     });
   });
 }
 function runRemote(id, m) {
-  if (!can()) return toast('O PC deixou só visualização.', 'err');
+  if (!can()) { toast('O PC deixou só visualização.', 'err'); return Promise.resolve(false); }
+  if (sess.waitT) { toast('Aguarde a ação atual terminar.', 'err'); return Promise.resolve(false); }
+  const current = sess;
   const el = $(`.tw[data-id="${id}"]`); el && el.classList.add('run');
-  send({ t: 'tweak', id, mode: m });
-  return new Promise(r => { sess.waitT = r; setTimeout(r, 15 * 60 * 1000); });
+  return new Promise(resolve => {
+    const timer = setTimeout(() => {
+      if (current.waitT && current.waitT.id === id) current.waitT = null;
+      el && el.classList.remove('run');
+      toast('O PC não confirmou a ação a tempo.', 'err'); resolve(false);
+    }, 15 * 60 * 1000);
+    current.waitT = { id, resolve, timer };
+    send({ t: 'tweak', id, mode: m });
+  });
 }
 $('#optAll').onclick = async () => {
   if (!sess || !sess.tweaks.length) return;
-  if (!await ask('Aplicar todas as otimizações seguras no PC? Ele cria um ponto de restauração antes.')) return;
-  for (const t of sess.tweaks.filter(x => x.safe)) { if (!sess) break; await runRemote(t.id, 'apply'); }
-  toast('PC otimizado! Reinicie o PC para valer tudo.', 'ok');
+  if (!await ask('Executar a verificação de saúde dos discos no PC? Continue apenas com autorização do dono.')) return;
+  const current = sess;
+  for (const t of current.tweaks.filter(x => x.safe)) {
+    if (sess !== current || !await runRemote(t.id, 'apply')) { toast('Otimização interrompida. Confira o resultado de cada ação.', 'err'); return; }
+  }
+  toast('Verificação concluída. Confira o resultado no registro.');
 };
 
 // ───────── Arquivos ─────────

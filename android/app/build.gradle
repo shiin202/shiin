@@ -3,15 +3,15 @@ plugins { id 'com.android.application' }
 def ksFile = file('shiin.jks')
 def ksPass = System.getenv('SHIIN_KS_PASS')
 
-// Falha antes de publicar se a chave n„o for a do aplicativo j· distribuÌdo.
+// Falha antes de publicar se a chave n√£o for a do aplicativo j√° distribu√≠do.
 if (gradle.startParameter.taskNames.any { it.toLowerCase().contains('release') }) {
   if (!ksFile.exists() || !ksPass) throw new GradleException('Chave de release ausente.')
   def ks = java.security.KeyStore.getInstance('JKS')
   ksFile.withInputStream { ks.load(it, ksPass.toCharArray()) }
   def cert = ks.getCertificate('shiin')
-  if (cert == null) throw new GradleException('Alias de assinatura n„o encontrado.')
+  if (cert == null) throw new GradleException('Alias de assinatura n√£o encontrado.')
   def sha = java.security.MessageDigest.getInstance('SHA-256').digest(cert.encoded).collect { String.format('%02x', it & 0xff) }.join()
-  if (sha != '05a058071beacf96833d7235db8b7a3d6adfdcb3210ef4b1c0465703725ee999') throw new GradleException('Chave incompatÌvel com o APK publicado.')
+  if (sha != '05a058071beacf96833d7235db8b7a3d6adfdcb3210ef4b1c0465703725ee999') throw new GradleException('Chave incompat√≠vel com o APK publicado.')
 }
 
 android {
@@ -22,7 +22,7 @@ android {
     minSdk 24
     targetSdk 34
     versionCode = Integer.parseInt(System.getenv("GITHUB_RUN_NUMBER") ?: "1") + 100
-    versionName "1.2.1"
+    versionName "1.2.2"
   }
   signingConfigs {
     shiin {
