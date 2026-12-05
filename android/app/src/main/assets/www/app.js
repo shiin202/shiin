@@ -50,19 +50,19 @@ function savePc(id, name, pass) {
   list.unshift({ id, name, pass: pass || '' }); store.set('pcs', list.slice(0, 10)); drawSaved();
 }
 
-// atualização do app: baixa e abre o instalador sozinho
+// atualização do app: abre o download no navegador (sem instalar APK por dentro do app)
 function showUpdate(v) {
   $('#updBanner').hidden = false;
   $('#updTxt').textContent = `⟳ Nova versão ${v.version} do app`;
   const go = () => {
-    $('#updGo').disabled = true; $('#updTxt').textContent = 'Baixando atualização…';
+    $('#updTxt').textContent = 'Abrindo o download…';
     const url = v.apk + (v.apk.includes('?') ? '&' : '?') + 't=' + Date.now();
     if (A.installUpdate) A.installUpdate(url); else A.openUrl(v.apk);
   };
   $('#updGo').onclick = go;
-  if (!store.get('updAsked_' + v.version, false)) { store.set('updAsked_' + v.version, true); setTimeout(go, 1500); }
 }
 window.onUpd = (st, x) => {
+  if (st === 'browser') $('#updTxt').textContent = 'Quando terminar de baixar, toque no arquivo e em Atualizar.';
   if (st === 'progress') $('#updTxt').textContent = x >= 0 ? `Baixando atualização… ${x}%` : 'Baixando atualização…';
   if (st === 'perm') { $('#updTxt').textContent = 'Permita "instalar apps" para o Shiin e volte aqui.'; toast('Ative "Permitir desta fonte" e volte para o Shiin.'); }
   if (st === 'install') { $('#updTxt').textContent = 'Toque em Instalar para atualizar.'; $('#updGo').disabled = false; }

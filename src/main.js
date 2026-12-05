@@ -31,6 +31,7 @@ function isAdmin() {
   try { execSync('net session', { stdio: 'ignore' }); return true; } catch { return false; }
 }
 function relaunchAsAdmin() {
+  startupLog('Sem permissão de administrador: pedindo elevação.');
   const args = process.argv.slice(1).map(a => `'${a.replace(/'/g, "''")}'`).join(',');
   const cmd = `Start-Process -FilePath '${process.execPath}' ${args ? `-ArgumentList ${args}` : ''} -Verb RunAs`;
   spawn('powershell.exe', ['-NoProfile', '-Command', cmd], { detached: true, stdio: 'ignore' }).unref();
@@ -281,34 +282,21 @@ ipcMain.handle('update:check', () => checkUpdate(true));
 ipcMain.handle('update:state', () => ({ ...updState, current: app.getVersion() }));
 ipcMain.handle('update:install', () => {
   if (!updFile || !fs.existsSync(updFile)) return false;
-  // O auxiliar permanece fora do processo Electron e só inicia o instalador
-  // depois que este PID realmente terminou. A versão antiga continua intacta
-  // se a elevação for recusada ou o auxiliar falhar.
-  const script = `
-$ErrorActionPreference = 'Stop'
-$log = Join-Path $env:APPDATA 'Shiin\\log.txt'
-try {
-  Wait-Process -Id ([int]$env:SHIIN_UPDATE_PID) -ErrorAction SilentlyContinue
-  Add-Content -LiteralPath $log -Value "$(Get-Date -Format o) Iniciando instalador silencioso."
-  Start-Process -FilePath $env:SHIIN_UPDATE_FILE -ArgumentList '/S' -Verb RunAs -ErrorAction Stop | Out-Null
-} catch {
-  Add-Content -LiteralPath $log -Value "$(Get-Date -Format o) Falha ao iniciar instalador: $($_.Exception.Message)" -ErrorAction SilentlyContinue
-}`;
+  // O Shiin já roda como administrador (manifesto do .exe), então abre o instalador
+  // direto, sem PowerShell. O instalador fecha o Shiin, copia os arquivos e reabre.
   try {
-    const child = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
-      detached: true, stdio: 'ignore', windowsHide: true,
-      env: { ...process.env, SHIIN_UPDATE_PID: String(process.pid), SHIIN_UPDATE_FILE: updFile }
-    });
-    child.on('error', e => { startupLog('Falha ao iniciar auxiliar: ' + e.message); updState = { status: 'error', msg: 'Não foi possível iniciar o instalador.' }; sendUpd(); });
+    startupLog('Abrindo instalador da atualização: ' + updFile);
+    const child = spawn(updFile, ['/S'], { detached: true, stdio: 'ignore', windowsHide: true });
+    child.on('error', e => { startupLog('Falha ao abrir instalador: ' + e.message); updState = { status: 'error', msg: 'Não foi possível abrir o instalador. Instale manualmente.' }; sendUpd(); });
     child.once('spawn', () => {
       child.unref();
-      startupLog('Preparando encerramento para atualizar.');
+      startupLog('Instalador aberto; fechando o Shiin para atualizar.');
       quitting = true;
       try { inputProc && inputProc.kill(); } catch {}
       try { tray && tray.destroy(); tray = null; } catch {}
       try { overlay && overlay.destroy(); } catch {}
       try { app.releaseSingleInstanceLock(); } catch {}
-      app.exit(0);
+      setTimeout(() => app.exit(0), 200);
     });
     return true;
   } catch (e) { startupLog('Falha ao preparar atualização: ' + e.message); return false; }

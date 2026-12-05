@@ -1,7 +1,7 @@
 {
   "name": "shiin",
   "productName": "Shiin",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "description": "Shiin - Otimizador completo do PC + Acesso Remoto",
   "main": "src/main.js",
   "author": "Shiin",
@@ -9,12 +9,12 @@
     "start": "electron .",
     "dist": "electron-builder --win nsis --x64"
   },
-  "dependencies": {},
   "devDependencies": {
     "electron": "^33.2.0",
     "electron-builder": "^25.1.8",
     "firebase": "^10.14.1",
-    "peerjs": "^1.5.4"
+    "peerjs": "^1.5.4",
+    "resedit": "^2.0.3"
   },
   "build": {
     "appId": "com.shiin.app",
