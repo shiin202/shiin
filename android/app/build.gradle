@@ -23,7 +23,7 @@ android {
   buildTypes {
     release {
       minifyEnabled false
-      signingConfig (ksFile.exists() && ksPass) ? signingConfigs.shiin : signingConfigs.debug
+      signingConfig = (ksFile.exists() && ksPass) ? signingConfigs.shiin : signingConfigs.debug
     }
   }
   compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
