@@ -247,9 +247,11 @@ ipcMain.handle('update:state', () => ({ ...updState, current: app.getVersion() }
 ipcMain.handle('update:install', () => {
   if (!updFile || !fs.existsSync(updFile)) return false;
   try { inputProc && inputProc.kill(); } catch {}
+  try { overlay && overlay.destroy(); } catch {}
+  BrowserWindow.getAllWindows().forEach(w => { try { w.hide(); } catch {} });
   // instala em silêncio (mesma pasta) e o instalador reabre o Shiin no fim
   spawn('powershell.exe', ['-NoProfile', '-Command', `Start-Process -FilePath '${updFile}' -ArgumentList '/S' -Verb RunAs`], { detached: true, stdio: 'ignore', windowsHide: true }).unref();
-  setTimeout(() => app.exit(0), 800);
+  setTimeout(() => app.exit(0), 300);
   return true;
 });
 app.whenReady().then(() => { setTimeout(() => checkUpdate(false), 8000); setInterval(() => checkUpdate(false), 3 * 60 * 60 * 1000); });

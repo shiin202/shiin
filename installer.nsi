@@ -50,13 +50,26 @@ FunctionEnd
 
 Function .onInit
   SetRegView 64
-  ; fecha o Shiin se estiver aberto
-  nsExec::Exec 'taskkill /F /IM Shiin.exe'
+  ; fecha o Shiin (e os processos filhos) e espera os arquivos serem liberados
+  StrCpy $R9 0
+  loop:
+    nsExec::Exec 'taskkill /F /T /IM Shiin.exe'
+    Sleep 1500
+    nsExec::ExecToStack 'cmd /c tasklist /FI "IMAGENAME eq Shiin.exe" | find /I "Shiin.exe"'
+    Pop $0
+    StrCmp $0 "0" 0 done
+    IntOp $R9 $R9 + 1
+    IntCmp $R9 10 done loop done
+  done:
 FunctionEnd
 
 Section "Shiin (obrigatório)" SecMain
   SectionIn RO
   SetRegView 64
+  SetOverwrite on
+  ; apaga a versão antiga antes de copiar a nova (evita misturar arquivos)
+  RMDir /r "$INSTDIR\resources"
+  RMDir /r "$INSTDIR\locales"
   SetOutPath "$INSTDIR"
   File /r "dist\win-unpacked\*.*"
   File "LEIA-ME.txt"

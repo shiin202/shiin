@@ -1,7 +1,7 @@
 {
   "name": "shiin",
   "productName": "Shiin",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "description": "Shiin - Otimizador completo do PC + Acesso Remoto",
   "main": "src/main.js",
   "author": "Shiin",
