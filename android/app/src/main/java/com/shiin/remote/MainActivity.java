@@ -49,7 +49,7 @@ public class MainActivity extends Activity {
             requestPermissions(new String[]{Manifest.permission.WRITE_EXTERNAL_STORAGE}, 7);
         }
         final WebViewAssetLoader loader = new WebViewAssetLoader.Builder()
-                .addPathHandler("/www/", new WebViewAssetLoader.AssetsPathHandler(this))
+                .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
                 .build();
         web = new WebView(this);
         web.setBackgroundColor(0xFF05060F);
@@ -91,7 +91,7 @@ public class MainActivity extends Activity {
         });
         web.addJavascriptInterface(new Bridge(), "Android");
         setContentView(web);
-        web.loadUrl("https://appassets.androidplatform.net/www/index.html");
+        web.loadUrl("https://appassets.androidplatform.net/assets/www/index.html");
     }
 
     @Override
