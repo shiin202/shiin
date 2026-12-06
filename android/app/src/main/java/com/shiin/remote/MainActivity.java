@@ -265,9 +265,24 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void installUpdate(String url) {
-            // Abre o download no navegador: o Android baixa e a pessoa toca no arquivo para instalar.
-            runOnUiThread(() -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/shiin202/shiin/raw/android/Shiin.apk"))));
-            js("window.onUpd && window.onUpd('browser')");
+            String origin = "https://raw.githubusercontent.com/shiin202/shiin/android/";
+            if (url == null || !url.startsWith(origin)) {
+                js("window.onUpd && window.onUpd('error')");
+                return;
+            }
+            String filename = url.substring(origin.length());
+            if (!filename.matches("Shiin(?:-[0-9]+\\.[0-9]+\\.[0-9]+)?\\.apk")) {
+                js("window.onUpd && window.onUpd('error')");
+                return;
+            }
+            runOnUiThread(() -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(origin + filename)));
+                    js("window.onUpd && window.onUpd('browser','" + filename + "')");
+                } catch (android.content.ActivityNotFoundException e) {
+                    js("window.onUpd && window.onUpd('error')");
+                }
+            });
         }
         @JavascriptInterface
         public String getVersion() {

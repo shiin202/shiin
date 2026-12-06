@@ -51,27 +51,34 @@ function savePc(id, name, pass) {
   list.unshift({ id, name, pass: pass || '' }); store.set('pcs', list.slice(0, 10)); drawSaved();
 }
 
-// atualização do app: abre o download (sem instalar APK por dentro do app, evita o alerta do Play Protect)
+// O navegador baixa o APK publicado e o Android cuida da instalação.
+function apkUpdateLink(release) {
+  if (!release || typeof release.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(release.version)) return null;
+  const name = `Shiin-${release.version}.apk`;
+  const raw = 'https://raw.githubusercontent.com/shiin202/shiin/android/';
+  const legacy = release.apk === raw + 'Shiin.apk' || release.apk === 'https://github.com/shiin202/shiin/raw/android/Shiin.apk';
+  if (!legacy && release.apk !== raw + name) return null;
+  return { url: raw + (legacy ? 'Shiin.apk' : name), name: legacy ? 'Shiin.apk' : name };
+}
+
 function showUpdate(v) {
+  const apk = apkUpdateLink(v);
+  if (!apk) return;
   $('#updBanner').hidden = false;
-  $('#updTxt').textContent = `⟳ Nova versão ${v.version} do app`;
+  $('#updTxt').textContent = `⟳ Nova versão ${v.version} · ${apk.name}`;
   const go = () => {
     $('#updTxt').textContent = 'Abrindo o download…';
-    const url = v.apk + (v.apk.includes('?') ? '&' : '?') + 't=' + Date.now();
-    if (A.installUpdate) A.installUpdate(url); else A.openUrl(v.apk);
+    if (A.installUpdate) A.installUpdate(apk.url); else A.openUrl(apk.url);
   };
   $('#updGo').onclick = go;
 }
 window.onUpd = (st, x) => {
-  if (st === 'browser') $('#updTxt').textContent = 'Quando terminar de baixar, toque no arquivo e em Atualizar.';
-  if (st === 'progress') $('#updTxt').textContent = x >= 0 ? `Baixando atualização… ${x}%` : 'Baixando atualização…';
-  if (st === 'perm') { $('#updTxt').textContent = 'Permita "instalar apps" para o Shiin e volte aqui.'; toast('Ative "Permitir desta fonte" e volte para o Shiin.'); }
-  if (st === 'install') { $('#updTxt').textContent = 'Toque em Instalar para atualizar.'; $('#updGo').disabled = false; }
-  if (st === 'error') { $('#updTxt').textContent = 'Falha ao baixar. Toque para tentar de novo.'; $('#updGo').disabled = false; toast('Erro na atualização: ' + x, 'err'); }
+  if (st === 'browser') $('#updTxt').textContent = `Quando terminar de baixar ${x}, toque no arquivo e em Atualizar.`;
+  if (st === 'error') $('#updTxt').textContent = 'O download não abriu. Toque em Atualizar para tentar de novo.';
 };
 // atualização do app
 fetch(APP_UPDATE_URL + '?t=' + Date.now()).then(r => r.ok ? r.json() : null).then(v => {
-  if (!v || !v.version) return;
+  if (!apkUpdateLink(v)) return;
   const cur = A.getVersion().split('.').map(Number), nv = String(v.version).split('.').map(Number);
   const newer = nv.some((n, i) => { for (let j = 0; j < i; j++) if (nv[j] !== (cur[j] || 0)) return false; return n > (cur[i] || 0); });
   if (newer) showUpdate(v);

@@ -4,8 +4,8 @@ Dono: Shiin (GitHub `shiin202`, Firebase nick `shiinplay`). Fala português, que
 **Regra de ouro: só serviços grátis.** Nada que peça cartão (Cloudflare TURN e Metered 20 GB pediram cartão → descartados).
 
 ## Estado atual (06/12/2026)
-- **PC: 1.4.9** (Electron 33) — atualização distribuída pela branch `updates`. A Central de Segurança em teste local está no Windows 1.4.10.
-- **Celular: 1.4.2** (Android WebView) — APK distribuído pela branch `android` via GitHub Actions.
+- **PC: 1.4.10** (Electron 33) — Central de Segurança e atualização distribuída pela branch `updates`.
+- **Celular: 1.4.3** (Android WebView) — APK distribuído pela branch `android` via GitHub Actions com a versão no nome do arquivo.
 - Links para amigos (sempre a versão mais nova):
   - PC: https://github.com/shiin202/shiin/raw/updates/Shiin-Instalador.exe
   - Android: https://github.com/shiin202/shiin/raw/android/Shiin.apk
@@ -27,7 +27,7 @@ Dono: Shiin (GitHub `shiin202`, Firebase nick `shiinplay`). Fala português, que
 - `firestore.rules` — **regras publicadas no console**. Coleções: `codes`, `users` (+ `friends`), `profiles`, `friendReqs`, `rings`, `config`. Admin = `users/{uid}.role == 'admin'` (só a conta `shiinplay`).
 - `installer.nsi` + `build-manifest.js` — instalador NSIS com `requireAdministrator` (resedit).
 - `android/` — app Android: `app/src/main/assets/www/app.js` (mesma lógica do remoto: ligar de volta, reconexão, TURN), `MainActivity.java` (atualização abre o navegador — **não** usar instalação dentro do app, dá alerta do Play Protect).
-- `.github/workflows/android.yml` — gera e assina o APK (secrets `SHIIN_KEYSTORE`/`SHIIN_KS_PASS`), `versionCode = GITHUB_RUN_NUMBER + 100`.
+- `.github/workflows/android.yml` — gera e assina o APK (secrets `SHIIN_KEYSTORE`/`SHIIN_KS_PASS`), `versionCode = GITHUB_RUN_NUMBER + 100`. Publica `Shiin-X.Y.Z.apk` e atualiza o manifesto. O alias `Shiin.apk` continua servindo aos aplicativos que usam o endereço antigo.
 
 ## Como publicar uma versão do PC (Linux)
 ```
