@@ -278,16 +278,28 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))));
         }
         @JavascriptInterface
-        public void openCinemaDiscord(String url) {
-            if (url == null || url.length() > 2048) return;
-            Uri destination = Uri.parse(url);
-            String path = destination.getPath();
-            if (!"https".equals(destination.getScheme()) || !"discord.com".equals(destination.getHost())
-                    || (destination.getPort() != -1 && destination.getPort() != 443) || destination.getUserInfo() != null
-                    || path == null || !("/oauth2/authorize".equals(path) || path.matches("/channels/\\d{16,22}/\\d{16,22}"))) return;
+        public void openCinemaDiscord(String slot) {
+            if (slot == null) return;
+            final String channel;
+            switch (slot) {
+                case "link": channel = "1531714596900044829"; break;
+                case "sala1": channel = "1531714597344645223"; break;
+                case "sala2": channel = "1531714597344645224"; break;
+                default: return;
+            }
+            String route = "/channels/1531714593951453204/" + channel;
             runOnUiThread(() -> {
-                try { startActivity(new Intent(Intent.ACTION_VIEW, destination)); }
-                catch (android.content.ActivityNotFoundException ignored) {}
+                for (String base : new String[]{"https://discord.com", "discord://-"}) {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(base + route)).setPackage("com.discord"));
+                        return;
+                    } catch (android.content.ActivityNotFoundException ignored) {}
+                }
+                try {
+                    startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage("com.discord"));
+                } catch (android.content.ActivityNotFoundException ignored) {
+                    android.widget.Toast.makeText(MainActivity.this, "Instale o aplicativo do Discord para abrir a sala.", android.widget.Toast.LENGTH_LONG).show();
+                }
             });
         }
         @JavascriptInterface

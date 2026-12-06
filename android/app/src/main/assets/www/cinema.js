@@ -17,24 +17,22 @@
   async function api(action, body, token) {
     const root = endpoint();
     if (!root) throw Error('O dono ainda precisa configurar o canal de voz do Cinema.');
-    const response = await fetch(root + '/cinema/' + action, {
+    const response = window.shiin?.cinemaRequest ? await shiin.cinemaRequest(action, body, token) : await fetch(root + '/cinema/' + action, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12000),
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
       body: JSON.stringify(body)
     });
     if (response.status === 429) throw Error('Aguarde alguns segundos antes de verificar novamente.');
+    if (response.status === 401) throw Error('Sua sessão no Shiin precisa ser renovada. Saia da conta e entre de novo.');
     if (!response.ok) throw Error('A verificação do Discord ficou indisponível.');
-    return response.json();
+    return typeof response.json === 'function' ? response.json() : response.data;
   }
 
-  async function openDiscord(value) {
-    const url = new URL(value);
-    const allowed = url.pathname === '/oauth2/authorize' || /^\/channels\/\d{16,22}\/\d{16,22}$/.test(url.pathname);
-    if (url.origin !== 'https://discord.com' || !allowed) throw Error('Endereço do Discord inválido.');
-    if (window.shiin) {
-      if (!await shiin.openCinemaDiscord(url.href)) throw Error('Não foi possível abrir o Discord no navegador.');
-    } else if (window.Android) Android.openCinemaDiscord(url.href);
-    else window.open(url.href, '_blank', 'noopener,noreferrer');
+  async function openDiscord(slot) {
+    if (slot !== 'link' && !Object.hasOwn(roomNames, slot)) return;
+    if (window.shiin?.openCinemaDiscord && await shiin.openCinemaDiscord(slot)) return;
+    if (window.Android?.openCinemaDiscord) { Android.openCinemaDiscord(slot); return; }
+    throw Error('Abra o aplicativo do Discord instalado e vá ao canal do Cinema.');
   }
 
   async function checkDiscord() {
@@ -50,7 +48,7 @@
 
   const explain = {
     login: 'Entre com seu Discord para iniciar.',
-    pending: 'Conclua a autorização do Discord no navegador e volte ao Shiin.',
+    pending: 'No Discord, use /shiin-cinema e cole o código no campo codigo. Depois volte ao Shiin.',
     voice: 'Entre na chamada Sala 1 ou Sala 2 do Discord. O Shiin vai identificar a sala.',
     ok: 'Abrindo '
   };
@@ -197,7 +195,7 @@
     element.textContent = when ? new Date(when).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '';
   }
 
-  function programme(target) {
+  function programme(target, prepare) {
     const schedule = el('section', null, 'cinema-schedule');
     schedule.setAttribute('aria-label', 'Programação do Cinema');
     target.append(schedule);
@@ -219,6 +217,7 @@
           editor.modified = false;
         });
         const edit = el('details'); edit.append(el('summary', 'Editar programação'), row(name, start, save)); card.append(edit);
+        if (prepare) prepare(card, slot);
       }
       schedule.append(card);
       U.listen(watchProgramme(slot, data => {
@@ -239,43 +238,61 @@
     return true;
   }
 
-  function lobby(target, enter, manualOnly) {
-    programme(target);
+  function lobby(target, enter, manualOnly, prepare) {
+    programme(target, prepare);
     const preview = buildStage(null, true);
-    target.append(preview.shell);
     const status = el('p', endpoint() ? 'Entre na chamada Sala 1 ou Sala 2 do Discord para abrir o cinema correspondente.' : 'O canal do Discord ainda precisa ser configurado pelo dono.', 'cinema-status');
     status.setAttribute('role', 'status');
     target.append(status);
-    if (!endpoint()) return;
+    if (!endpoint()) { target.append(preview.shell); return; }
+    const code = el('output', '', 'cinema-link-code');
+    const linkTools = row(code, button('Copiar código', async () => {
+      const value = discordSession?.code;
+      if (!value) return;
+      if (window.shiin?.copy) await shiin.copy(value);
+      else if (window.Android?.copySocial) Android.copySocial(value);
+      else await navigator.clipboard.writeText(value);
+    }), button('Abrir #cinema-conversas', () => openDiscord('link')));
+    linkTools.classList.add('cinema-link-tools');
+    linkTools.hidden = !discordSession?.code;
+    code.textContent = discordSession?.code || '';
     const auth = button('Entrar com Discord', async () => {
       const user = firebase.auth().currentUser;
       if (!user) throw Error('Entre na sua conta do Shiin.');
-      const value = await api('start', {}, await user.getIdToken());
-      if (user.uid !== ShiinAuth.user?.uid || !target.isConnected) return;
-      discordSession = { uid: user.uid, flow: value.flow, proof: value.proof, voices: value.voices };
+      const value = await api('start-link', {}, await user.getIdToken());
+      if (user.uid !== ShiinAuth.user?.uid || !active || !target.isConnected) return;
+      if (!/^[a-f0-9]{16}$/.test(value.code || '') || !/^[a-f0-9]{64}$/.test(value.flow || '') || !/^[a-f0-9]{64}$/.test(value.proof || '')) throw Error('O Cinema recebeu um código inválido.');
+      discordSession = { uid: user.uid, flow: value.flow, proof: value.proof, code: value.code };
       manualOnly = false;
-      await openDiscord(value.authorize);
       status.textContent = explain.pending;
       confirm.disabled = false;
-      auth.textContent = 'Trocar conta Discord';
+      auth.textContent = 'Gerar outro código';
+      code.textContent = value.code;
+      linkTools.hidden = false;
+      await openDiscord('link');
     }, 'primary');
-    let checking = false;
+    let checking = false, active = true;
     const join = async () => {
-      if (checking || !target.isConnected) return;
+      if (checking || !active || !target.isConnected) return;
       checking = true;
       try {
         const state = await checkDiscord();
-        if (!target.isConnected) return;
+        if (!active || !target.isConnected) return;
+        if (state.status !== 'pending') {
+          if (discordSession) discordSession.code = '';
+          code.textContent = '';
+          linkTools.hidden = true;
+          auth.textContent = state.status === 'login' ? 'Entrar com Discord' : 'Trocar conta Discord';
+        }
         status.textContent = state.status === 'ok' ? explain.ok + roomNames[state.room] + '…' : explain[state.status];
         if (state.status === 'ok') await enter('cinema', state.room);
       } finally { checking = false; }
     };
     const confirm = button('Verificar minha chamada', async () => { manualOnly = false; await join(); });
     confirm.disabled = !discordSession;
-    const server = 'https://discord.com/channels/1531714593951453204/';
-    target.append(row(auth, confirm), row(
-      button('Abrir Sala 1 no Discord', () => openDiscord(discordSession?.voices?.sala1 || server + '1531714597344645223')),
-      button('Abrir Sala 2 no Discord', () => openDiscord(discordSession?.voices?.sala2 || server + '1531714597344645224'))));
+    target.append(row(auth, confirm), linkTools, row(
+      button('Abrir Sala 1 no Discord', () => openDiscord('sala1')),
+      button('Abrir Sala 2 no Discord', () => openDiscord('sala2'))), preview.shell);
     const checkWhenVisible = () => {
       if (!manualOnly && discordSession && !document.hidden) join().catch(e => { if (target.isConnected) status.textContent = e.message; });
     };
@@ -283,6 +300,7 @@
     document.addEventListener('visibilitychange', checkWhenVisible);
     window.addEventListener('focus', checkWhenVisible);
     U.listen(() => {
+      active = false;
       clearInterval(timer);
       document.removeEventListener('visibilitychange', checkWhenVisible);
       window.removeEventListener('focus', checkWhenVisible);

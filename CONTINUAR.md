@@ -4,8 +4,8 @@ Dono: Shiin (GitHub `shiin202`, Firebase nick `shiinplay`). Fala português, que
 **Regra de ouro: só serviços grátis.** Nada que peça cartão (Cloudflare TURN e Metered 20 GB pediram cartão → descartados).
 
 ## Estado atual (06/12/2026)
-- **PC: 1.4.3** (Electron 33) — publicado na branch `updates` (auto-update). O instalador baixado do GitHub bate com o tamanho e o SHA-256 do manifesto.
-- **Celular: 1.3.6** (Android WebView, `versionCode` 123) — publicado na branch `android` via GitHub Actions. O APK mantém o certificado das versões anteriores.
+- **PC: 1.4.4** (Electron 33) — atualização distribuída pela branch `updates`.
+- **Celular: 1.3.7** (Android WebView) — APK distribuído pela branch `android` via GitHub Actions.
 - Links para amigos (sempre a versão mais nova):
   - PC: https://github.com/shiin202/shiin/raw/updates/Shiin-Instalador.exe
   - Android: https://github.com/shiin202/shiin/raw/android/Shiin.apk
@@ -60,4 +60,5 @@ Suba `"version"` no `package.json` antes de compilar. Na branch `updates`, publi
 - `cinema-worker/` contém o login Discord e a verificação dos canais de voz Sala 1 e Sala 2 no servidor FAMIiLIA SHIINPLAY. O Cinema muda para a sala da chamada e cada sala tem transmissão e chat independentes. As regras de produção exigem confirmação recente emitida pelo verificador para a sala exata. Para configurar outra instalação, siga `cinema-worker/README.md`.
 - Mantenha `cinema.js`, `cinema.css` e os arquivos sociais sincronizados entre `src` e `android/app/src/main/assets/www`. O modo Cinema recebe vídeo em ambos, com transmissão pelo Windows.
 - Apenas a conta do dono pode publicar a programação e controlar a exibição. No Windows pode escolher um vídeo local ou capturar tela/janela ao vivo. Os espectadores assistem no Shiin e o vídeo não é armazenado no Firestore.
+- O botão Entrar com Discord abre o aplicativo instalado e usa um código temporário com o comando `/shiin-cinema`, registrado no servidor do dono. Os botões das duas salas também abrem o aplicativo Discord. O Windows guarda neste PC a fonte escolhida por sala. A chamada e o clique para iniciar a exibição são necessários para transmitir.
 - Validação pendente entre aparelhos reais: atualização do Windows a partir da versão anterior, instalação sobre a versão anterior no Android, entrada e troca entre as chamadas, escolha de assentos e reprodução com áudio do Windows para o Android.

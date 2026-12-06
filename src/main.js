@@ -1,10 +1,12 @@
-const { app, BrowserWindow, ipcMain, desktopCapturer, screen, shell, dialog, Notification, Tray, Menu, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, desktopCapturer, screen, shell, dialog, Notification, Tray, Menu, nativeImage, net, protocol } = require('electron');
 const crypto = require('crypto');
 const { spawn, execSync } = require('child_process');
 const path = require('path');
 const { pathToFileURL } = require('url');
 const fs = require('fs');
 const os = require('os');
+const { setupCinemaDesktop } = require('./cinema-desktop');
+protocol.registerSchemesAsPrivileged([{ scheme: 'shiin-cinema-media', privileges: { standard: true, secure: true, corsEnabled: true, stream: true } }]);
 // Instalar o registro antes de carregar o restante do aplicativo.
 const logFile = path.join(app.getPath('appData'), 'Shiin', 'log.txt');
 function startupLog(message) {
@@ -127,6 +129,7 @@ app.whenReady().then(() => {
     return app.quit();
   }
   if (!app.requestSingleInstanceLock()) return app.quit();
+  setupCinemaDesktop({ ipcMain, protocol, net, shell, dialog, window: () => win, isAppFrame, dataDir });
   app.on('second-instance', () => showWin());
   createWindow();
   createTray();
@@ -138,17 +141,6 @@ app.on('before-quit', () => { quitting = true; try { inputProc && inputProc.kill
 ipcMain.on('social:notify', (event, kind) => {
   if (!isAppFrame(event.senderFrame) || !Notification.isSupported()) return;
   new Notification({ title: 'Shiin', body: kind === 'Chamada recebida' ? 'Você tem uma chamada.' : 'Você tem uma nova atividade.' }).show();
-});
-
-ipcMain.handle('cinema:discord', async (event, value) => {
-  if (!isAppFrame(event.senderFrame) || typeof value !== 'string' || value.length > 2048) return false;
-  try {
-    const url = new URL(value);
-    const allowed = url.pathname === '/oauth2/authorize' || /^\/channels\/\d{16,22}\/\d{16,22}$/.test(url.pathname);
-    if (url.origin !== 'https://discord.com' || url.username || url.password || !allowed) return false;
-    await shell.openExternal(url.href);
-    return true;
-  } catch { return false; }
 });
 
 ipcMain.on('win', (_, a) => {
@@ -287,7 +279,6 @@ ipcMain.handle('file:read', (_, p, start, len) => {
 ipcMain.handle('clip:write', (_, t) => require('electron').clipboard.writeText(t));
 
 // ═════════ Atualização automática (GitHub, branch 'updates', grátis) ═════════
-const { net } = require('electron');
 const UPDATE = require('./update-config.json'); // { owner, repo }
 const verNum = v => String(v).replace(/^v/i, '').split('.').map(n => parseInt(n) || 0);
 const isNewer = (a, b) => { const x = verNum(a), y = verNum(b); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };

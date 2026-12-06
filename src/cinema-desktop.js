@@ -1,0 +1,90 @@
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const { randomBytes } = require('node:crypto');
+const { pathToFileURL } = require('node:url');
+
+const cinemaUrl = 'https://shiin-cinema.multichatpro.workers.dev/cinema/';
+const discordChannels = Object.freeze({ link: '1531714596900044829', sala1: '1531714597344645223', sala2: '1531714597344645224' });
+const extensions = ['mp4', 'webm', 'm4v', 'mov'];
+
+function setupCinemaDesktop({ ipcMain, protocol, net, shell, dialog, window, isAppFrame, dataDir }) {
+  const sources = new Map();
+  const sourceKeys = new Map();
+
+  ipcMain.handle('cinema:discord', async (event, slot) => {
+    if (!isAppFrame(event.senderFrame) || typeof slot !== 'string' || !Object.hasOwn(discordChannels, slot)) return false;
+    try {
+      await shell.openExternal('discord://-/channels/1531714593951453204/' + discordChannels[slot]);
+      return true;
+    } catch { return false; }
+  });
+
+  ipcMain.handle('cinema:request', async (event, action, body, token) => {
+    if (!isAppFrame(event.senderFrame)) return { ok: false, status: 403 };
+    const headers = { Origin: 'null', 'Content-Type': 'application/json' };
+    let payload = {};
+    if (action === 'start-link' && typeof token === 'string' && /^[A-Za-z0-9_.-]{30,4000}$/.test(token)) {
+      headers.Authorization = 'Bearer ' + token;
+    } else if (action === 'verify' && typeof body?.flow === 'string' && typeof body?.proof === 'string'
+        && /^[a-f0-9]{64}$/.test(body.flow) && /^[a-f0-9]{64}$/.test(body.proof)) {
+      payload = { flow: body.flow, proof: body.proof };
+    } else return { ok: false, status: 400 };
+    try {
+      const response = await globalThis.fetch(cinemaUrl + action, { method: 'POST', headers, body: JSON.stringify(payload), redirect: 'error', signal: AbortSignal.timeout(12000) });
+      return { ok: response.ok, status: response.status, data: await response.json() };
+    } catch { return { ok: false, status: 503 }; }
+  });
+
+  protocol.handle('shiin-cinema-media', async request => {
+    const match = /^shiin-cinema-media:\/\/local\/([a-f0-9]{48})$/.exec(request.url);
+    const file = match && sources.get(match[1]);
+    if (!file || request.method !== 'GET') return new Response(null, { status: 404 });
+    const range = request.headers.get('Range');
+    try {
+      const result = await net.fetch(pathToFileURL(file).href, { headers: range ? { Range: range } : {} });
+      const headers = new Headers(result.headers);
+      headers.set('Access-Control-Allow-Origin', 'null');
+      headers.set('Cache-Control', 'no-store');
+      return new Response(result.body, { status: result.status, headers });
+    } catch { return new Response(null, { status: 404 }); }
+  });
+
+  ipcMain.handle('cinema:plan', async (event, uid, slot, action) => {
+    if (!isAppFrame(event.senderFrame) || typeof uid !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(uid)
+        || !['sala1', 'sala2'].includes(slot) || !['get', 'file', 'screen', 'clear'].includes(action)) return null;
+    const key = uid + '-' + slot;
+    const storagePath = path.join(dataDir, 'cinema-' + key + '.json');
+    if (action === 'file') {
+      const result = await dialog.showOpenDialog(window(), { title: 'Escolher filme · ' + (slot === 'sala1' ? 'Sala 1' : 'Sala 2'),
+        properties: ['openFile', 'dontAddToRecent'], filters: [{ name: 'Vídeos', extensions }] });
+      if (result.canceled) return null;
+      if (!isAppFrame(event.senderFrame)) return null;
+      const selected = result.filePaths[0];
+      if (!extensions.includes(path.extname(selected).slice(1).toLowerCase())) throw Error('Escolha um arquivo MP4, WebM, M4V ou MOV.');
+      await fs.writeFile(storagePath, JSON.stringify({ file: selected }), 'utf8');
+    } else if (action === 'screen' || action === 'clear') {
+      await fs.writeFile(storagePath, JSON.stringify({ screen: action === 'screen' }), 'utf8');
+      sources.delete(sourceKeys.get(key));
+      sourceKeys.delete(key);
+    }
+    let plan;
+    try { plan = JSON.parse(await fs.readFile(storagePath, 'utf8')); }
+    catch { return { kind: 'none' }; }
+    if (plan.screen) return { kind: 'screen' };
+    if (!plan.file) return { kind: 'none' };
+    const name = path.basename(plan.file);
+    try {
+      if (!extensions.includes(path.extname(name).slice(1).toLowerCase()) || !(await fs.stat(plan.file)).isFile()) return { kind: 'missing', name };
+    } catch { return { kind: 'missing', name }; }
+    let source = sourceKeys.get(key);
+    if (!source || sources.get(source) !== plan.file) {
+      if (source) sources.delete(source);
+      source = randomBytes(24).toString('hex');
+      sources.set(source, plan.file);
+      sourceKeys.set(key, source);
+    }
+    return { kind: 'file', name, url: 'shiin-cinema-media://local/' + source };
+  });
+}
+
+module.exports = { setupCinemaDesktop };

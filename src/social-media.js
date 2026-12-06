@@ -8,7 +8,8 @@
   let statusPanel = null;
   const media = el('div', null, 'sx-media');
   const roomPage = r => r.kind === 'cinema' ? 'cinema' : 'rooms';
-  const canPresent = r => !!window.shiin && ShiinAuth.user?.role === 'admin' && r.data?.owner === r.me;
+  const canPrepare = () => !!window.shiin && ShiinAuth.user?.role === 'admin';
+  const canPresent = r => canPrepare() && r.data?.owner === r.me;
   const dock = row(button('Voltar à chamada ou sala', () => U.show(room ? roomPage(room) : 'calls')),
     button('Encerrar mídia', () => room ? exitRoom() : endCall(true)));
   dock.classList.add('sx-media-dock');
@@ -389,13 +390,19 @@
       if (room !== r) return;
       if (r.kind !== r.data.kind) throw Error('Use a aba correspondente ao código da sala.');
       if (r.kind === 'cinema' && window.Android) Android.setOrientation('landscape');
+      if (r.kind === 'cinema' && canPrepare()) {
+        shiin.cinemaPlan(r.me, r.id, 'get').then(plan => {
+          if (room === r && !r.planEdited) { r.plan = plan; renderStatus(); }
+        }).catch(() => {});
+      }
       if (r.kind === 'meeting') await memberDoc(r).set({ peer: p.id, hand: false, seen: D.stamp() });
       if (room !== r) { await leaveMembership(r); return; }
       r.unsub.push(r.ref.onSnapshot(s => {
         if (room !== r) return;
         if (!s.exists || s.data().closed || !s.data().members.includes(me) || (r.show && s.data().show !== r.show)) { leaveRoom(false); return; }
+        const wasPresenting = canPresent(r);
         r.data = s.data();
-        if (r.kind === 'cinema' && !canPresent(r)) stopCinemaSource(r);
+        if (r.kind === 'cinema' && wasPresenting && !canPresent(r)) stopCinemaSource(r);
         if (r.program && r.data.paused) r.program.player.pause();
         applyMedia(r);
         connectRoomPeers(r);
@@ -453,7 +460,6 @@
     for (const fn of r.unsub) fn();
     for (const link of r.links.values()) { try { link.close(); } catch {} }
     stopCinemaSource(r);
-    r.videoPicker?.remove();
     for (const s of [r.mic,r.camera,r.screen]) stop(s);
     if (r.kind === 'cinema' && window.Android) Android.setOrientation('auto');
     r.mix?.context.close().catch(() => {});
@@ -576,12 +582,18 @@
   }
 
   async function shareScreen(r) {
-    if (r.kind === 'cinema' && !canPresent(r)) return;
+    if (r.kind === 'cinema' && !canPrepare()) return;
     if (r.screen) { stop(r.screen); r.screen = null; await applyMedia(r); renderStatus(); return; }
     if (!navigator.mediaDevices?.getDisplayMedia || !window.shiin) throw Error('Inicie o compartilhamento de tela no Shiin para Windows.');
     const request = {};
     r.sourceRequest = request;
     const stream = await navigator.mediaDevices.getDisplayMedia({ video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 30 } }, audio: r.kind === 'cinema' });
+    try {
+      if (r.kind === 'cinema' && room === r && r.sourceRequest === request) {
+        await claimCinema(r);
+        if (room === r && r.sourceRequest === request && r.data.paused) await r.ref.update({ paused: false });
+      }
+    } catch (e) { stop(stream); throw e; }
     if (room !== r || r.sourceRequest !== request || (r.kind === 'cinema' && !canPresent(r))) return stop(stream);
     disposeFilm(r);
     r.screen = stream;
@@ -600,7 +612,6 @@
     program.player.removeAttribute('src');
     program.player.load();
     program.player.remove();
-    URL.revokeObjectURL(program.url);
   }
 
   function disposeFilm(r) {
@@ -618,29 +629,50 @@
     r.screen = null;
   }
 
-  async function playFilm(r, file) {
-    if (!file || room !== r || !canPresent(r)) return;
+  async function claimCinema(r) {
+    if (room !== r || !canPrepare()) throw Error('Entre na chamada desta sala para iniciar a exibição.');
+    if (canPresent(r)) return;
+    await r.ref.update({ owner: r.me, paused: false });
+    if (room !== r || !canPrepare()) throw Error('A sala foi encerrada antes de iniciar a exibição.');
+    r.data = { ...r.data, owner: r.me, paused: false };
+  }
+
+  async function playFilm(r, plan) {
+    if (plan?.kind !== 'file' || !plan.url) throw Error('Escolha um vídeo nesta sala primeiro.');
+    if (room !== r || !canPrepare()) return;
     const player = el('video');
     if (!player.captureStream) throw Error('A reprodução de arquivos exige o Shiin para Windows.');
     const request = {};
     r.sourceRequest = request;
-    const program = { player, name: file.name, url: URL.createObjectURL(file) };
+    const program = { player, name: plan.name };
     player.hidden = true;
-    player.src = program.url;
+    player.crossOrigin = 'anonymous';
+    player.src = plan.url;
     document.body.append(player);
     try {
+      // Load and validate the source before claiming the room or sending media.
+      player.volume = 0;
       await player.play();
       program.stream = player.captureStream();
       if (!program.stream.getVideoTracks().length) throw Error('O arquivo precisa ter uma faixa de vídeo compatível.');
-      if (room !== r || r.sourceRequest !== request || !canPresent(r)) { releaseFilm(program); return; }
-      disposeFilm(r);
-      stop(r.screen);
-      r.screen = null;
-      r.program = program;
     } catch {
       releaseFilm(program);
       throw Error('O Shiin não conseguiu abrir este vídeo. Experimente MP4 ou WebM.');
     }
+    player.pause();
+    player.currentTime = 0;
+    try {
+      if (room !== r || r.sourceRequest !== request) { releaseFilm(program); return; }
+      await claimCinema(r);
+      if (room !== r || r.sourceRequest !== request || !canPresent(r)) { releaseFilm(program); return; }
+      player.volume = 1;
+      await player.play();
+      if (room !== r || r.sourceRequest !== request || !canPresent(r)) { releaseFilm(program); return; }
+    } catch (e) { releaseFilm(program); throw e; }
+    disposeFilm(r);
+    stop(r.screen);
+    r.screen = null;
+    r.program = program;
     player.addEventListener('ended', () => {
       if (room !== r || r.program !== program) return;
       disposeFilm(r);
@@ -655,21 +687,30 @@
     renderStatus();
   }
 
-  function selectFilm(r) {
-    if (!canPresent(r)) return;
-    if (!r.videoPicker) {
-      const picker = r.videoPicker = el('input');
-      picker.type = 'file';
-      picker.accept = 'video/*,.mp4,.webm,.m4v';
-      picker.hidden = true;
-      picker.onchange = async () => {
-        const file = picker.files[0];
-        picker.value = '';
-        try { await playFilm(r, file); } catch (e) { notice(e.message); }
-      };
-      document.body.append(picker);
-    }
-    r.videoPicker.click();
+  function preparedText(plan) {
+    if (plan?.kind === 'file') return 'Vídeo selecionado · ' + plan.name;
+    if (plan?.kind === 'missing') return 'Arquivo movido ou indisponível · ' + plan.name;
+    if (plan?.kind === 'screen') return 'Transmissão de tela preparada';
+    return 'Escolha a fonte da sessão';
+  }
+
+  function prepareCinema(card, slot) {
+    const uid = D.uid();
+    const state = el('p', 'Carregando fonte…', 'cinema-source-status');
+    state.setAttribute('role', 'status');
+    const details = el('details');
+    details.open = true;
+    details.append(el('summary', 'Preparar exibição'), state);
+    let revision = 0;
+    const read = async action => {
+      const id = ++revision;
+      const plan = await shiin.cinemaPlan(uid, slot, action);
+      if (id === revision && card.isConnected && uid === D.uid() && plan) state.textContent = preparedText(plan);
+    };
+    details.append(row(button('Escolher arquivo do filme', () => read('file')), button('Preparar transmissão de tela', () => read('screen'))));
+    details.append(el('p', 'Entre na chamada desta sala para iniciar a exibição no Windows.'));
+    card.append(details);
+    read('get').catch(() => { state.textContent = 'Não foi possível ler a fonte salva neste PC.'; });
   }
 
   async function pauseCinema(r) {
@@ -721,16 +762,21 @@
       }));
       if (owner) tools.append(button(r.data.muted ? 'Liberar microfones' : 'Silenciar participantes', () => r.ref.update({ muted: !r.data.muted })));
     }
-    if (r.kind === 'meeting' || canPresent(r)) {
+    if (r.kind === 'meeting') {
       if (window.shiin) tools.append(button(r.screen ? 'Parar compartilhamento' : 'Compartilhar tela', () => shareScreen(r)));
     }
     if (r.kind === 'cinema') {
       if (!r.data.owner) target.append(el('p', 'Aguardando o dono iniciar a sessão.'));
-      if (window.shiin && ShiinAuth.user?.role === 'admin' && !owner) tools.append(button('Preparar exibição', async () => {
-        await r.ref.update({ owner: r.me, paused: false });
-      }));
+      if (canPrepare()) {
+        target.append(el('p', preparedText(r.plan)));
+        tools.append(button('Escolher arquivo do filme', async () => {
+          r.planEdited = true;
+          const plan = await shiin.cinemaPlan(r.me, r.id, 'file');
+          if (room === r && plan) { r.plan = plan; renderStatus(); }
+        }), button(r.screen ? 'Parar transmissão' : 'Transmitir minha tela', () => shareScreen(r)));
+        if (r.plan?.kind === 'file' && !r.program) tools.append(button('Exibir filme selecionado', () => playFilm(r, r.plan), 'primary'));
+      }
       if (canPresent(r)) {
-        tools.append(button('Escolher vídeo do PC', () => selectFilm(r)));
         if (r.program || r.screen) tools.append(button(r.data.paused ? 'Retomar exibição' : 'Pausar exibição', () => pauseCinema(r)));
         if (r.program) tools.append(button('Encerrar vídeo', async () => { disposeFilm(r); await applyMedia(r); renderStatus(); }));
         if (r.program) target.append(el('p', 'Em exibição · ' + r.program.name));
@@ -748,7 +794,7 @@
     if (room && room.kind !== kind) {
       target.append(button('Voltar à sala em andamento', () => U.show(roomPage(room))));
     } else if (!room && kind === 'cinema') {
-      Cinema.lobby(target, enterRoom, deferCinemaEntry);
+      Cinema.lobby(target, enterRoom, deferCinemaEntry, canPrepare() ? prepareCinema : null);
     } else if (!room) {
       const code = field('Código recebido', 32);
       target.append(row(button('Criar reunião', () => enterRoom('meeting'), 'primary'),

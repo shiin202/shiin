@@ -3,6 +3,7 @@ const origins = new Set(['null', 'https://appassets.androidplatform.net']);
 const snowflake = /^\d{16,22}$/;
 const flowPattern = /^[a-f0-9]{64}$/;
 const secretPattern = /^[a-f0-9]{64}$/;
+const linkPattern = /^[a-f0-9]{16}$/;
 const signInWindow = 5 * 60 * 1000;
 const watchWindow = 4 * 60 * 60 * 1000;
 
@@ -126,6 +127,33 @@ export class CinemaSession {
     return json({ flow, proof, authorize: 'https://discord.com/oauth2/authorize?' + query, voices: voiceLinks(this.env) });
   }
 
+  async startLink(uid, flow) {
+    const proof = randomSecret();
+    const value = { uid, proofHash: await hashSecret(proof), expiry: Date.now() + signInWindow, native: true };
+    const saved = await this.storage.transaction(async tx => {
+      if (await tx.get('flow')) return false;
+      await tx.put('flow', value);
+      return true;
+    });
+    if (!saved) return json({}, 409);
+    await this.storage.setAlarm(value.expiry);
+    return json({ flow, proof });
+  }
+
+  async link(discordId, interactionId) {
+    const expiry = await this.storage.transaction(async tx => {
+      const value = await tx.get('flow');
+      if (!value?.native || value.expiry <= Date.now()) return 0;
+      if (value.discordId) return value.interactionId === interactionId ? value.expiry : 0;
+      const expiry = Date.now() + watchWindow;
+      await tx.put('flow', { ...value, expiry, discordId, interactionId });
+      return expiry;
+    });
+    if (!expiry) return json({}, 404);
+    await this.storage.setAlarm(expiry);
+    return json({});
+  }
+
   async authorize(state, code) {
     const claim = await this.storage.transaction(async tx => {
       const value = await tx.get('flow');
@@ -177,10 +205,43 @@ export class CinemaSession {
     const action = new URL(request.url).pathname;
     const data = await request.json();
     if (action === '/start') return this.start(data.uid, data.flow);
+    if (action === '/start-link') return this.startLink(data.uid, data.flow);
+    if (action === '/link') return this.link(data.discordId, data.interactionId);
     if (action === '/callback') return this.authorize(data.state, data.code);
     if (action === '/verify') return this.verify(data.proof);
     return json({}, 404);
   }
+}
+
+const linkId = (env, code) => env.CINEMA_SESSIONS.idFromName('discord-link:' + code).toString();
+const hexBytes = value => Uint8Array.from(value.match(/../g), byte => parseInt(byte, 16));
+
+async function discordInteraction(request, env) {
+  const signature = request.headers.get('X-Signature-Ed25519') || '';
+  const time = request.headers.get('X-Signature-Timestamp') || '';
+  if (request.method !== 'POST' || !/^[a-f0-9]{128}$/i.test(signature) || !/^\d{10}$/.test(time)
+      || Math.abs(Date.now() - Number(time) * 1000) > signInWindow || !secretPattern.test(env.DISCORD_VERIFY_KEY || '')) return json({}, 401);
+  try {
+    const bytes = await readBody(request, 32768);
+    if (!bytes) return json({}, 401);
+    const timestamp = new TextEncoder().encode(time);
+    const signed = new Uint8Array(timestamp.length + bytes.length);
+    signed.set(timestamp); signed.set(bytes, timestamp.length);
+    const key = await crypto.subtle.importKey('raw', hexBytes(env.DISCORD_VERIFY_KEY), 'Ed25519', false, ['verify']);
+    if (!await crypto.subtle.verify('Ed25519', key, hexBytes(signature), signed)) return json({}, 401);
+    const data = JSON.parse(new TextDecoder().decode(bytes));
+    if (data.type === 1) return json({ type: 1 });
+    const reply = content => json({ type: 4, data: { content, flags: 64, allowed_mentions: { parse: [] } } });
+    const discordId = data.member?.user?.id;
+    if (data.type !== 2 || data.application_id !== env.DISCORD_APP_ID || data.guild_id !== env.DISCORD_GUILD_ID
+        || data.data?.name !== 'shiin-cinema' || !snowflake.test(discordId || '') || !snowflake.test(data.id || '')) {
+      return reply('Use o comando /shiin-cinema no servidor do Shiin.');
+    }
+    const code = data.data.options?.find(option => option.name === 'codigo')?.value;
+    if (typeof code !== 'string' || !linkPattern.test(code.toLowerCase())) return reply('Cole o código que o Shiin mostrou no campo codigo.');
+    const linked = await objectCall(env, linkId(env, code.toLowerCase()), 'link', { discordId, interactionId: data.id });
+    return reply(linked.ok ? 'Discord conectado. Entre em Sala 1 ou Sala 2 e volte ao Shiin.' : 'Código vencido ou já usado. Gere outro no Shiin.');
+  } catch { return json({}, 503); }
 }
 
 function objectCall(env, id, path, data) {
@@ -189,19 +250,27 @@ function objectCall(env, id, path, data) {
   });
 }
 
-async function readProof(request) {
+async function readBody(request, limit) {
   if (!request.body) return null;
-  const reader = request.body.getReader(), decoder = new TextDecoder();
-  let size = 0, raw = '';
+  const reader = request.body.getReader();
+  const bytes = new Uint8Array(limit);
+  let size = 0;
   try {
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
+      if (size + value.byteLength > limit) { await reader.cancel(); return null; }
+      bytes.set(value, size);
       size += value.byteLength;
-      if (size > 350) { await reader.cancel(); return null; }
-      raw += decoder.decode(value, { stream: true });
     }
-    const { flow, proof } = JSON.parse(raw + decoder.decode());
+    return bytes.subarray(0, size);
+  } catch { return null; }
+}
+
+async function readProof(request) {
+  const bytes = await readBody(request, 350);
+  try {
+    const { flow, proof } = JSON.parse(new TextDecoder().decode(bytes || undefined));
     return flowPattern.test(flow || '') && secretPattern.test(proof || '') ? { flow, proof } : null;
   } catch { return null; }
 }
@@ -209,6 +278,7 @@ async function readProof(request) {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.pathname === '/cinema/discord-interactions') return discordInteraction(request, env);
     if (url.pathname === '/cinema/callback' && request.method === 'GET') {
       const [flow, state, extra] = (url.searchParams.get('state') || '').split('.');
       const code = url.searchParams.get('code') || '';
@@ -228,10 +298,17 @@ export default {
       const source = request.headers.get('CF-Connecting-IP') || 'unknown';
       if (!(await env.EDGE_LIMIT.limit({ key: source })).success) return respond(429);
       let result;
-      if (url.pathname === '/cinema/start') {
+      if (url.pathname === '/cinema/start' || url.pathname === '/cinema/start-link') {
         const uid = await validAccount(request, env);
         if (!uid) return respond(401);
         if (!(await env.START_LIMIT.limit({ key: uid })).success) return respond(429);
+        if (url.pathname === '/cinema/start-link') {
+          if (!secretPattern.test(env.DISCORD_VERIFY_KEY || '')) return respond(503);
+          const code = randomSecret().slice(0, 16);
+          const flow = linkId(env, code);
+          result = await objectCall(env, flow, 'start-link', { uid, flow });
+          return respond(result.status, result.ok ? { ...await result.json(), code } : {});
+        }
         const flow = env.CINEMA_SESSIONS.newUniqueId().toString();
         result = await objectCall(env, flow, 'start', { uid, flow });
       } else if (url.pathname === '/cinema/verify') {

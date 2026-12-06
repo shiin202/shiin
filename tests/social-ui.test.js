@@ -59,16 +59,32 @@ for (const directory of ['src', 'android/app/src/main/assets/www']) {
     const user = { uid: account.uid, getIdToken: async () => 'test-auth' };
     window.firebase.auth = () => ({ currentUser: user });
     window.SHIIN_CINEMA_ENDPOINT = 'https://test-cinema.invalid';
-    window.open = url => opened.push(url);
-    window.fetch = async url => ({ ok: true, json: async () => url.endsWith('/start')
-      ? { flow: 'test', proof: 'test', authorize: 'https://discord.com/oauth2/authorize', voices: {} }
+    let browserOpened = false;
+    window.open = () => { browserOpened = true; };
+    window.Android = { openCinemaDiscord: slot => opened.push(slot) };
+    window.fetch = async url => ({ ok: true, json: async () => url.endsWith('/start-link')
+      ? { flow: 'a'.repeat(64), proof: 'b'.repeat(64), code: 'c'.repeat(16) }
       : { status: 'ok', room: 'sala2' } });
     window.ShiinCinema.lobby(lobby, (kind, slot) => visits.push([kind, slot]));
     const action = text => [...lobby.querySelectorAll('button')].find(b => b.textContent === text);
     await action('Entrar com Discord').onclick();
-    assert.deepEqual(opened, ['https://discord.com/oauth2/authorize']);
+    await action('Abrir Sala 2 no Discord').onclick();
+    assert.deepEqual(opened, ['link', 'sala2']);
+    assert.equal(browserOpened, false);
     await action('Verificar minha chamada').onclick();
     assert.deepEqual(visits, [['cinema', 'sala2']]);
+    account.role = 'admin';
+    window.shiin = { cinemaPlan: async (uid, slot, action) => {
+      assert.equal(uid, account.uid);
+      assert.match(slot, /^sala[12]$/);
+      return action === 'file' ? { kind: 'file', name: 'filme.mp4' } : { kind: 'screen' };
+    } };
+    window.ShiinCinema.reset();
+    window.ShiinSocial.show('cinema');
+    const preparation = window.document.querySelector('.cinema-programme');
+    const choose = [...preparation.querySelectorAll('button')].find(b => b.textContent === 'Escolher arquivo do filme');
+    await choose.onclick();
+    assert.match(preparation.textContent, /Vídeo selecionado · filme.mp4/);
     window.ShiinSocial.hide();
     assert.equal(window.ShiinSocial.isOpen(), false);
     window.ShiinAuth.onLock.forEach(lock => lock());

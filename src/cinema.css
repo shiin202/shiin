@@ -131,3 +131,7 @@
 @media (max-height: 540px) and (orientation: landscape) {
   .cinema-stage:not(.cinema-immersive):not(:fullscreen) .cinema-display { width: min(70%, 52dvh * 16 / 9); }
 }
+.cinema-link-code { font-family: monospace; font-weight: 700; user-select: all; overflow-wrap: anywhere; }
+.cinema-programme summary { cursor: pointer; }
+.cinema-source-status { overflow-wrap: anywhere; }
+.cinema-link-tools[hidden] { display: none; }
