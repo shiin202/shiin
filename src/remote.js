@@ -32,7 +32,7 @@ async function startPeer() {
   localStorage.shiinId = myId;
   $('#myId').textContent = fmtId(myId);
   peer = new Peer(PREFIX + myId, { config: ice, debug: 1 });
-  peer.on('open', () => { idRetries = 0; localStorage.shiinIdOk = '1'; netState('on', 'Online — pronto para conexões'); heartbeat(); });
+  peer.on('open', () => { idRetries = 0; localStorage.shiinIdOk = '1'; netState('on', 'Online — pronto para conexões'); heartbeat(); listenRings(); });
   peer.on('disconnected', () => { netState('', 'Reconectando…'); setTimeout(() => !peer.destroyed && peer.reconnect(), 2000); });
   peer.on('error', err => {
     if (err.type === 'unavailable-id') { // o servidor ainda segura o ID da sessão anterior: espera e tenta o MESMO ID
@@ -44,7 +44,16 @@ async function startPeer() {
     if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(err.type)) { netState('off', 'Sem internet — tentando de novo…'); setTimeout(() => { if (peer.destroyed || peer.disconnected) { peer.destroy(); startPeer(); } }, 4000); }
     console.warn(err);
   });
-  peer.on('connection', onIncoming);
+  peer.on('connection', c => {
+    if (c.metadata && c.metadata.reverse && view && !view.accepted && c.peer === view.conn.peer) {
+      const v0 = view, old = v0.conn; v0.conn = c; v0.reverse = true; try { old.close(); } catch {}
+      $('#connMsg').textContent = 'O outro PC ligou de volta! Conectando…';
+      attachViewer(c, v0);
+      if (c.open) c.emit && c.emit('open');
+      return;
+    }
+    onIncoming(c);
+  });
   peer.on('call', call => {
     if (host && call.peer === host.conn.peer && call.metadata && call.metadata.screen && !host.call) {
       call.answer(host.stream); host.call = call;
@@ -60,7 +69,7 @@ async function startPeer() {
   });
 }
 ShiinAuth.onReady.push(() => { if (!peer || peer.destroyed) startPeer(); });
-ShiinAuth.onLock.push(() => { if (pendingHost) { try { pendingHost.close(); } catch {} pendingHost = null; } try { endHost('Sessão encerrada.'); } catch {} try { closeView(); } catch {} try { peer && peer.destroy(); } catch {} netState('off', 'Faça login para usar'); });
+ShiinAuth.onLock.push(() => { try { ringUnsub && ringUnsub(); } catch {} ringUnsub = null; if (pendingHost) { try { pendingHost.close(); } catch {} pendingHost = null; } try { endHost('Sessão encerrada.'); } catch {} try { closeView(); } catch {} try { peer && peer.destroy(); } catch {} netState('off', 'Faça login para usar'); });
 $('#copyId').onclick = () => { shiin.copy(myId); toast('ID copiado!', 'ok'); };
 
 // ═════════ LADO DE QUEM É ACESSADO (host) ═════════
@@ -125,7 +134,8 @@ async function acceptHost(conn, name, unattended) {
     stream.getVideoTracks()[0].contentHint = 'detail';
     host = { conn, name, stream, call: null };
     const startCall = () => { if (!host || host.conn !== conn || host.call) return; const c = peer.call(conn.peer, stream); host.call = c; c.on('close', () => host && host.call === c && endHost()); };
-    if ((conn.shiinV || 1) >= 2) setTimeout(startCall, 6000); // visualizador novo chama; se não chamar em 6 s, chama daqui
+    if (conn.reverse) startCall();
+    else if ((conn.shiinV || 1) >= 2) setTimeout(startCall, 6000); // visualizador novo chama; se não chamar em 6 s, chama daqui
     else startCall();
     // Reaplica a preferência recebida se o transmissor ainda estiver iniciando.
     host.quality = { bitrate: 25_000_000, scale: 1, fps: 60 }; // padrão: resolução real da tela, alta qualidade
@@ -245,23 +255,62 @@ function connect() {
   if (view) return;
   $('#connectBtn').disabled = true; $('#connMsg').textContent = 'Chamando… aguardando o outro PC aceitar.';
   const conn = peer.connect(PREFIX + id, { reliable: true });
-  view = { conn, id, control: true };
-  const giveUp = setTimeout(() => { if (view && !view.accepted) { closeView(); $('#connMsg').textContent = conn.open ? 'O outro PC não respondeu (ninguém aceitou).' : 'Não deu para alcançar o outro PC: a internet de um dos lados bloqueou a conexão.'; } }, 40000);
-  setTimeout(() => { if (view && view.conn === conn && !conn.open) $('#connMsg').textContent = 'Ainda tentando alcançar o outro PC… (a rede pode estar bloqueando)'; }, 12000);
-  conn.on('open', () => { $('#connMsg').textContent = 'Conectado! Aguardando o outro PC aceitar…'; }); conn.on('open', () => conn.send({ t: 'hello', v: 2, name: (ShiinAuth.user && ShiinAuth.user.nick) || window.myHost || 'PC', pass: $('#remotePass').value || undefined, client: 'pc' }));
+  view = { conn, id, control: true, pass: $('#remotePass').value || undefined };
+  const v0 = view;
+  v0.giveUp = setTimeout(() => { if (view === v0 && !v0.accepted) { const opened = v0.conn.open; closeView(); $('#connMsg').textContent = opened ? 'O outro PC não respondeu (ninguém aceitou).' : 'Não deu para alcançar o outro PC: a internet bloqueou nos dois sentidos.'; } }, 45000);
+  // se a conexão não abrir, pede para o outro PC ligar de volta (sentido que a rede deixa passar)
+  setTimeout(() => { if (view === v0 && !v0.conn.open) { $('#connMsg').textContent = 'A rede bloqueou este sentido… pedindo para o outro PC ligar de volta.'; ringHost(id); } }, 6000);
+  attachViewer(conn, v0);
+}
+
+// Liga os eventos de visualizador numa conexão (normal ou de "ligar de volta").
+function attachViewer(conn, v0) {
+  const id = v0.id;
+  conn.on('open', () => {
+    if (view !== v0 || v0.conn !== conn) return;
+    $('#connMsg').textContent = 'Conectado! Aguardando o outro PC aceitar…';
+    conn.send({ t: 'hello', v: 2, name: (ShiinAuth.user && ShiinAuth.user.nick) || window.myHost || 'PC', pass: v0.pass, client: 'pc' });
+  });
   conn.on('data', d => {
-    if (d.t === 'accepted') { clearTimeout(giveUp); view.accepted = true; view.control = d.control; openViewer(d.name); requestScreen(view); localStorage.shiinRecent = JSON.stringify([id, ...recent().filter(x => x !== id)].slice(0, 5)); drawRecent(); }
-    else if (d.t === 'rejected') { clearTimeout(giveUp); toast(d.why || 'O outro PC recusou o acesso.', 'err'); $('#connMsg').textContent = d.why || 'Acesso recusado.'; closeView(true); }
+    if (view !== v0 || v0.conn !== conn || !d) return;
+    if (d.t === 'accepted') { clearTimeout(v0.giveUp); view.accepted = true; view.control = d.control; openViewer(d.name); if (!v0.reverse) requestScreen(view); localStorage.shiinRecent = JSON.stringify([id, ...recent().filter(x => x !== id)].slice(0, 5)); drawRecent(); }
+    else if (d.t === 'rejected') { clearTimeout(v0.giveUp); toast(d.why || 'O outro PC recusou o acesso.', 'err'); $('#connMsg').textContent = d.why || 'Acesso recusado.'; closeView(true); }
     else if (d.t === 'tweaks' || d.t === 'tlog' || d.t === 'tdone') { /* usado pelo app do celular */ }
-    else if (d.t === 'busy') { clearTimeout(giveUp); toast('Esse PC já está em outra sessão.', 'err'); closeView(true); }
+    else if (d.t === 'busy') { clearTimeout(v0.giveUp); toast('Esse PC já está em outra sessão.', 'err'); closeView(true); }
     else if (d.t === 'control') { view.control = d.on; toast(d.on ? 'Controle liberado' : 'O outro PC deixou só visualização'); }
     else if (d.t === 'pong') $('#vPing').textContent = `${Math.round(performance.now() - d.ts)} ms${view.fb ? ' • modo compatível' : ''}`;
     else if (d.t === 'jf') showJpegFrame(d);
     else if (d.t === 'bye') { toast('O outro PC encerrou a sessão.'); closeView(true); }
     else fileData(d);
   });
-  conn.on('close', () => view && view.conn === conn && closeView(true));
-  conn.on('error', () => { toast('Falha na conexão.', 'err'); closeView(true); });
+  conn.on('close', () => view === v0 && v0.conn === conn && closeView(true));
+  conn.on('error', () => { if (view === v0 && v0.conn === conn && v0.accepted) { toast('Falha na conexão.', 'err'); closeView(true); } });
+}
+
+// ───── "Ligar de volta": quando a rede bloqueia um sentido ─────
+function ringHost(hostId) {
+  try {
+    if (!ShiinAuth.user || !window.firebase) return;
+    firebase.firestore().doc(`rings/${hostId}_${myId}`).set({ to: hostId, from: myId, fromUid: ShiinAuth.user.uid, nick: ShiinAuth.user.nick, at: firebase.firestore.FieldValue.serverTimestamp() }).catch(e => console.warn('ring', e));
+  } catch {}
+}
+// O host escuta pedidos de "ligar de volta" para o próprio ID.
+let ringUnsub = null;
+function listenRings() {
+  try {
+    if (ringUnsub || !ShiinAuth.user || !window.firebase) return;
+    ringUnsub = firebase.firestore().collection('rings').where('to', '==', myId).onSnapshot(snap => {
+      snap.docChanges().forEach(ch => {
+        if (ch.type !== 'added') return;
+        const r = ch.doc.data(); ch.doc.ref.delete().catch(() => {});
+        const at = r.at && r.at.toMillis ? r.at.toMillis() : Date.now();
+        if (Date.now() - at > 60000 || !/^[a-z0-9]{6,20}$/i.test(String(r.from || ''))) return;
+        log(`🔁 ${r.nick || 'Alguém'} não conseguiu chegar até aqui; ligando de volta…`);
+        const c = peer.connect(PREFIX + r.from, { reliable: true, metadata: { reverse: true } });
+        c.reverse = true; onIncoming(c);
+      });
+    }, () => { ringUnsub = null; });
+  } catch {}
 }
 
 function openViewer(name) {

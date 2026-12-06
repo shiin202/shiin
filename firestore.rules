@@ -45,6 +45,12 @@ service cloud.firestore {
       allow delete: if isAdmin() || (signedIn() && request.auth.uid == uid);
     }
 
+    // "Ligar de volta": quem não alcança o outro PC pede para ele ligar.
+    match /rings/{rid} {
+      allow create: if isActive() && request.resource.data.fromUid == request.auth.uid;
+      allow read, delete: if isActive();
+    }
+
     // Pedidos de amizade: id = deQuem_paraQuem.
     match /friendReqs/{rid} {
       allow read: if signedIn() && (resource.data.from == request.auth.uid || resource.data.to == request.auth.uid);

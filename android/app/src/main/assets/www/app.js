@@ -102,6 +102,12 @@ async function startPeer() {
     if (err.type === 'peer-unavailable') { $('#msg').textContent = 'Esse PC está desligado, sem internet ou com o Shiin fechado.'; endSession(true); return; }
     if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(err.type)) { net('off', 'Sem internet — tentando de novo…'); setTimeout(() => { if (peer.destroyed || peer.disconnected) { try { peer.destroy(); } catch {} startPeer(); } }, 4000); }
   });
+  peer.on('connection', c => {
+    if (!(c.metadata && c.metadata.reverse && sess && !sess.accepted && c.peer === sess.conn.peer)) return c.close();
+    const s0 = sess, old = s0.conn; s0.conn = c; s0.reverse = true; try { old.close(); } catch {}
+    $('#waitTxt').textContent = 'O PC ligou de volta! Conectando…';
+    wireConn(c, s0);
+  });
   peer.on('call', call => {
     if (!sess || call.peer !== sess.conn.peer) return call.close();
     call.answer(); sess.call = call;
@@ -123,11 +129,26 @@ function connect(id, pass) {
   sess = { conn, id, pass, control: true, accepted: false, tweaks: [], downs: new Set() };
   openSession();
   $('#waitTxt').textContent = pass ? 'Entrando com a senha…' : 'Esperando alguém no PC tocar em Aceitar…';
-  const giveUp = setTimeout(() => { if (sess && !sess.accepted) endSession(true, 'O PC não respondeu.'); }, 40000);
-  conn.on('open', () => conn.send({ t: 'hello', v: 2, name: (ShiinAuth.user && ShiinAuth.user.nick ? ShiinAuth.user.nick + ' (celular)' : 'Celular'), pass: pass || undefined, client: 'android' }));
-  conn.on('data', d => onData(d, giveUp));
-  conn.on('close', () => sess && sess.conn === conn && endSession(true, 'Conexão encerrada.'));
-  conn.on('error', () => endSession(true, 'Falha na conexão.'));
+  const s0 = sess;
+  s0.giveUp = setTimeout(() => { if (sess === s0 && !s0.accepted) endSession(true, s0.conn.open ? 'O PC não respondeu.' : 'Não deu para alcançar o PC: a internet bloqueou nos dois sentidos.'); }, 45000);
+  // rede bloqueou este sentido? pede para o PC ligar de volta
+  setTimeout(() => { if (sess === s0 && !s0.conn.open) { $('#waitTxt').textContent = 'A rede bloqueou… pedindo para o PC ligar de volta.'; ringHost(id); } }, 6000);
+  wireConn(conn, s0);
+}
+
+function wireConn(conn, s0) {
+  conn.on('open', () => { if (sess === s0 && s0.conn === conn) conn.send({ t: 'hello', v: 2, name: (ShiinAuth.user && ShiinAuth.user.nick ? ShiinAuth.user.nick + ' (celular)' : 'Celular'), pass: s0.pass || undefined, client: 'android' }); });
+  conn.on('data', d => { if (sess === s0 && s0.conn === conn) onData(d, s0.giveUp); });
+  conn.on('close', () => sess === s0 && s0.conn === conn && endSession(true, 'Conexão encerrada.'));
+  conn.on('error', () => { if (sess === s0 && s0.conn === conn && s0.accepted) endSession(true, 'Falha na conexão.'); });
+}
+
+function ringHost(hostId) {
+  try {
+    if (!ShiinAuth.user || !window.firebase) return;
+    const me = store.get('peerId', '');
+    firebase.firestore().doc(`rings/${hostId}_${me}`).set({ to: hostId, from: me, fromUid: ShiinAuth.user.uid, nick: (ShiinAuth.user.nick || 'Celular') + ' (celular)', at: firebase.firestore.FieldValue.serverTimestamp() }).catch(() => {});
+  } catch {}
 }
 
 function onData(d, giveUp) {
@@ -139,7 +160,7 @@ function onData(d, giveUp) {
       savePc(sess.id, d.name, sess.pass);
       sess.pinger = setInterval(() => send({ t: 'ping', ts: performance.now() }), 2000);
       autoQuality();
-      try { // pede o vídeo no mesmo sentido da conexão que funcionou
+      if (!sess.reverse) try { // pede o vídeo no mesmo sentido da conexão que funcionou
         const cv = document.createElement('canvas'); cv.width = 2; cv.height = 2; cv.getContext('2d').fillRect(0, 0, 2, 2);
         const s1 = sess, call = peer.call(s1.conn.peer, cv.captureStream(1), { metadata: { screen: true } });
         s1.call = call;
