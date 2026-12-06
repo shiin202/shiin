@@ -29,6 +29,7 @@ function ask(text) { return new Promise(r => { $('#askTxt').textContent = text; 
 $('#ver').textContent = 'Shiin Remote v' + A.getVersion();
 $('#id').oninput = e => { const v = e.target.value.replace(/\D/g, '').slice(0, 9); e.target.value = fmtId(v).trim(); };
 $('#go').onclick = () => connect($('#id').value.replace(/\D/g, ''), $('#pass').value);
+window.shiinConnectForHelp = id => connect(id, '');
 
 function drawSaved() {
   const list = store.get('pcs', []);
@@ -237,6 +238,11 @@ function endSession(silent, msg) {
   A.session(false); try { A.setOrientation('auto'); } catch {}
   if (msg) { $('#msg').textContent = msg; toast(msg, 'err'); }
 }
+
+// O Android pode fechar o processo sem disparar eventos de rede. Aviso é melhor esforço;
+// o PC também usa um limite de inatividade caso o aviso não chegue.
+window.shiinCloseForBackground = () => { if (sess) endSession(false, 'Sessão encerrada ao sair do aplicativo.'); };
+window.addEventListener('pagehide', () => { if (sess) { try { sess.conn.send({ t: 'bye' }); } catch {} } });
 
 // ───────── Imagem: encaixe, zoom e cursor ─────────
 const view = { z: 1, ox: 0, oy: 0, s: 1 };
@@ -533,6 +539,7 @@ function fileData(d) {
 
 // ───────── Voltar do Android ─────────
 window.onBack = () => {
+  if (window.ShiinSocial?.isOpen()) { window.ShiinSocial.hide(); return true; }
   if (!$('#authGate')?.hidden) return false;
   if (!$('#ask').hidden) { $('#ask').hidden = true; return true; }
   if (!$('#adminPage').hidden) { $('#adminPage').hidden = true; return true; }

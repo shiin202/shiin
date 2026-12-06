@@ -44,13 +44,13 @@ makensis -DVERSION=X.Y.Z installer.nsi
 - Senhas/chaves de TURN ficam no Firestore (`config/turn`), **não** no GitHub (repo público).
 - Mexendo no PC dele: não mexer nas telas da live nem minimizar o jogo.
 
-## Próximo passo pedido: novas funções (PC e celular)
-Ordem combinada:
-1. **Chat com amigos + "Falar com o dono"** — Firestore `chats/{idPar}/msgs`; regras: só os dois participantes leem/escrevem. "Falar com o dono" abre chat com a conta admin e notifica no Painel do Dono.
-2. **Chamada de voz** (também durante o acesso remoto) — `peer.call` com áudio do microfone; botão de microfone na barra do visualizador e no app.
-3. **Reunião em grupo (3–5 pessoas)** — malha WebRTC (cada um liga para todos), voz + compartilhar tela.
-4. **Assistente com IA** — API do Gemini (plano grátis do Google AI Studio) com texto de ajuda do Shiin; se não resolver, botão "chamar o Shiin" → cai no chat do dono. A chave da API **não pode ir no app**: guardar em `config/ai` no Firestore (lido só por contas ativas) ou usar uma função grátis.
-5. **Comunidade** — canais (`#dúvidas`, `#otimização`, `#novidades`), avisos do dono, moderação no Painel do Dono.
-6. Extras: notificações no celular (Firebase Cloud Messaging), status online/jogando, botão "Pedir ajuda" que já abre o acesso remoto, diagnóstico do PC com 1 clique.
+## Versões locais Windows 1.4.2 e Android 1.3.5
 
-Limites do Firebase grátis: 50 mil leituras e 20 mil escritas por dia — usar `onSnapshot` com `limit()` no chat. Voz/vídeo não gastam Firebase (vão direto entre os aparelhos).
+- A área Conversas abre chat de amigos, chamadas, salas, comunidade, ajuda, chamados e perfil. `social-data.js`, `social.js`, `social-media.js`, `social-config.js` e `social.css` têm cópias idênticas nos dois aplicativos. Ao alterar, copie para `android/app/src/main/assets/www/`.
+- As conversas têm recibos, indicador de digitação, anexos de até 128 KB e histórico paginado. A lista de conversas recentes combina duas consultas de até 50 documentos e o contador fica no aparelho.
+- Ajuda integrada funciona com ou sem Gemini. `support-worker/` contém o intermediário opcional que confere a sessão da conta, limita requisições e envia apenas a pergunta confirmada. Mantenha `GEMINI_API_KEY` como segredo do Worker. O Firestore guarda chamados, categorias e respostas do dono.
+- Reunião de até seis pessoas e Cinema usam PeerJS e os servidores retornados por `loadIce()`. Windows pode transmitir a tela no modo Reunião ou Cinema, com opção de áudio do sistema no Cinema. Android pode assistir na horizontal, usar microfone e câmera. A qualidade varia conforme conexão, número de pessoas e uso de TURN.
+- A pausa do Cinema suspende o áudio e troca o vídeo transmitido durante a pausa. O anfitrião controla manualmente o reprodutor de origem. O código da sala funciona como convite privado, com validade máxima de quatro horas. Compartilhe só com participantes convidados.
+- Comunidade tem cinco canais, avisos exclusivos do dono, respostas, reações, exclusão e silenciamento de uma hora. Perfis têm apelido, bio, status manual e avatar de catálogo. Android tem notificações locais enquanto o sistema mantém o aplicativo ativo em segundo plano. O Windows oferece pedido de ajuda com aceite e relatório de CPU, RAM e espaço livre com confirmação.
+- A sessão remota fecha depois de mais de oito segundos sem mensagens. No Android, cinco segundos em segundo plano aciona a saída, com exceção do seletor de arquivos. Reconexão automática exige token e ID do par. O instalador preserva backups numerados, prepara a cópia antes de trocar pastas e grava `%TEMP%\shiin-install.log`.
+- As regras sociais estão no arquivo `firestore.rules`. Publique pelo Console do Firebase antes de liberar as versões. `firebase.local.json` e `tests/` reproduzem os testes locais. Mantenha os canais públicos na versão anterior até passar pelos testes com dois aparelhos e validar a assinatura de produção do Android.

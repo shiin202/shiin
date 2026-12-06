@@ -12,7 +12,7 @@
     clearInterval(countdown);
     countdown = setInterval(() => { n--; const c = $('#updCount'); if (c) c.textContent = n; if (n <= 0) { clearInterval(countdown); install(); } }, 1000);
   }
-  function install() { clearInterval(countdown); $('#updMsg').textContent = 'Instalando… o Shiin vai reabrir sozinho.'; $('#updNow').disabled = $('#updLater').disabled = true; shiin.installUpdate(); }
+  async function install() { clearInterval(countdown); if (busyRemote()) { $('#updMsg').textContent = 'Termine a sessão remota antes de atualizar.'; return; } $('#updMsg').textContent = 'Preparando instalação…'; $('#updNow').disabled = $('#updLater').disabled = true; try { const ok = await shiin.installUpdate(); if (ok) { $('#updMsg').textContent = 'Instalando… o Shiin deve reabrir ao concluir.'; return; } } catch {} $('#updMsg').textContent = 'Não foi possível iniciar o instalador. O Shiin permanece aberto.'; $('#updNow').disabled = $('#updLater').disabled = false; }
   $('#updNow').onclick = install;
   $('#updLater').onclick = () => { clearInterval(countdown); postponed = true; $('#updModal').hidden = true; toast('A atualização será instalada na próxima vez que abrir o Shiin.'); };
   $('#updBtn').onclick = () => { postponed = false; $('#updBtn').classList.add('spin-on'); shiin.checkUpdate(); };
@@ -22,6 +22,6 @@
     if (s.status === 'downloading') { $('#updBar').style.width = s.pct + '%'; $('#updPct').textContent = s.pct + '%'; }
     if (s.status === 'ready') showReady(s);
     if (s.status === 'latest') toast(`Você já está na versão mais nova (v${s.version}) ✅`, 'ok');
-    if (s.status === 'error') toast('Atualização: ' + s.msg, 'err');
+    if (s.status === 'error') { $('#updNow').disabled = $('#updLater').disabled = false; $('#updMsg').textContent = s.msg; toast('Atualização: ' + s.msg, 'err'); }
   });
 })();

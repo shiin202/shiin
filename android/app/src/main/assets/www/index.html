@@ -6,6 +6,7 @@
 <title>Shiin</title>
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="auth.css">
+<link rel="stylesheet" href="social.css">
 </head>
 <body>
 <canvas id="bg"></canvas>
@@ -20,6 +21,7 @@
   </header>
 
   <div id="updBanner" class="banner" hidden><span id="updTxt">⟳ Nova versão do app</span> <button id="updGo">Atualizar</button></div>
+  <section class="card"><button class="primary wide" data-shiin-social="chat">Conversas e chamadas</button></section>
 
   <section class="card glow">
     <h3>Acessar um PC</h3>
@@ -67,6 +69,7 @@
     <span class="live"><i></i><b id="sName">PC</b></span>
     <span id="ping"></span>
     <span id="modeLbl">Trackpad</span>
+    <button data-shiin-mic>Microfone</button>
   </div>
 
   <div id="fab">⋮</div>
@@ -120,6 +123,7 @@
 <!-- painel do dono -->
 <div id="adminPage" hidden>
   <div class="sh"><b>👑 Painel do Dono</b><button id="closeAdmin">✕</button></div>
+  <section class="card"><button class="primary" data-shiin-social="staff">Chamados</button></section>
   <div class="stats"><div><b id="stUsers">0</b><span>contas</span></div><div><b id="stBlocked">0</b><span>bloqueadas</span></div><div><b id="stFree">0</b><span>códigos livres</span></div></div>
   <section class="card">
     <h3>Novo código de acesso</h3>
@@ -142,5 +146,9 @@
 <script src="auth.js"></script>
 <script src="peerjs.min.js"></script>
 <script src="app.js"></script>
+<script src="social-config.js"></script>
+<script src="social-data.js"></script>
+<script src="social.js"></script>
+<script src="social-media.js"></script>
 </body>
 </html>

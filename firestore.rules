@@ -24,7 +24,8 @@ service cloud.firestore {
         && request.resource.data.blocked == false
         && getAfter(/databases/$(database)/documents/codes/$(request.resource.data.code)).data.usedBy == uid;
       allow update: if isAdmin() || (signedIn() && request.auth.uid == uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nick']));
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nick'])
+        && request.resource.data.nick is string && request.resource.data.nick.size() > 0 && request.resource.data.nick.size() <= 24);
       allow delete: if isAdmin();
 
       // Lista de amigos: cada um lê a sua. Para adicionar precisa existir um pedido entre os dois.
@@ -56,6 +57,178 @@ service cloud.firestore {
       allow create: if isActive() && request.resource.data.fromUid == request.auth.uid;
       allow read, delete: if isActive();
     }
+
+    // Mensagens, suporte, presença e mídia social.
+    function bounded(n) { return request.query.limit != null && request.query.limit <= n; }
+    function mine(uid) { return isActive() && request.auth.uid == uid; }
+    function adminActive() { return isActive() && isAdmin(); }
+    function friends(a, b) {
+      return exists(/databases/$(database)/documents/users/$(a)/friends/$(b))
+          && exists(/databases/$(database)/documents/users/$(b)/friends/$(a));
+    }
+    function validFile(f) {
+      return f == null || (f is map && f.keys().hasAll(['name','data']) && f.keys().hasOnly(['name','data'])
+        && f.name is string && f.name.size() <= 100 && f.data is string && f.data.size() <= 174764);
+    }
+    function validMsg() {
+      let d = request.resource.data;
+      return d.keys().hasOnly(['from','at','text','file','reply','reactions'])
+        && d.from == request.auth.uid && d.at == request.time
+        && d.text is string && d.text.size() <= 2000 && (d.text.size() > 0 || d.file != null)
+        && validFile(d.file) && d.reply is string && d.reply.size() <= 32 && d.reactions == {};
+    }
+    function ownReaction() {
+      let r = request.resource.data.reactions;
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reactions'])
+        && r is map && r.size() <= 100 && r.diff(resource.data.reactions).affectedKeys().hasOnly([request.auth.uid])
+        && r.get(request.auth.uid, '') in ['', '👍', '❤️', '😂', '🎉', '🔥'];
+    }
+    function chatPeer(d) { return signedIn() && (d.a == request.auth.uid || d.b == request.auth.uid); }
+    function chatData(id) { return get(/databases/$(database)/documents/chats/$(id)).data; }
+    function chatAfter(id) { return getAfter(/databases/$(database)/documents/chats/$(id)).data; }
+    function chatSummary(id, a, b, oldA, oldB) {
+      let d = request.resource.data;
+      let m = getAfter(/databases/$(database)/documents/chats/$(id)/msgs/$(d.last)).data;
+      return d.keys().hasOnly(['a','b','sentA','sentB','at','from','last','preview'])
+        && d.a == a && d.b == b && a != b && id == a + '_' + b && chatPeer(d)
+        && d.at == request.time && d.from == request.auth.uid
+        && d.sentA == oldA + (request.auth.uid == a ? 1 : 0) && d.sentB == oldB + (request.auth.uid == b ? 1 : 0)
+        && m.from == d.from && m.at == d.at
+        && d.preview == (m.text != '' ? m.text : m.file.name);
+    }
+    match /chats/{id} {
+      allow get: if isActive() && (chatPeer(resource.data)
+        || (resource == null && (id.matches(request.auth.uid + '_[^/]+') || id.matches('[^/]+' + '_' + request.auth.uid))));
+      allow list: if isActive() && bounded(50) && chatPeer(resource.data);
+      allow create: if isActive() && friends(request.resource.data.a, request.resource.data.b)
+        && chatSummary(id, request.resource.data.a, request.resource.data.b, 0, 0);
+      allow update: if isActive() && chatPeer(resource.data) && friends(resource.data.a, resource.data.b)
+        && chatSummary(id, resource.data.a, resource.data.b, resource.data.sentA, resource.data.sentB);
+      match /msgs/{mid} {
+        allow get: if isActive() && chatPeer(chatData(id));
+        allow list: if isActive() && bounded(50) && chatPeer(chatData(id));
+        allow create: if isActive() && chatPeer(chatAfter(id)) && chatAfter(id).last == mid
+          && chatAfter(id).at == request.time && validMsg();
+      }
+      match /state/{uid} {
+        allow get: if isActive() && chatPeer(chatData(id));
+        allow create, update: if mine(uid) && chatPeer(chatData(id))
+          && request.resource.data.keys().hasOnly(['typingAt','seen'])
+          && (!('typingAt' in request.resource.data) || request.resource.data.typingAt is timestamp)
+          && (!('seen' in request.resource.data) || request.resource.data.seen is timestamp)
+          && (resource != null
+            ? (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['typingAt']) || request.resource.data.typingAt == request.time)
+              && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['seen']) || request.resource.data.seen == request.time)
+            : (!('typingAt' in request.resource.data) || request.resource.data.typingAt == request.time)
+              && (!('seen' in request.resource.data) || request.resource.data.seen == request.time));
+      }
+    }
+    function ticketMember(id) { return mine(id) || adminActive(); }
+    match /support/{id} {
+      allow get: if ticketMember(id);
+      allow list: if adminActive() && bounded(50);
+      allow create: if mine(id) && request.resource.data.owner == id && request.resource.data.from == id
+        && request.resource.data.keys().hasOnly(['owner','status','at','from','preview'])
+        && request.resource.data.status == 'open' && request.resource.data.at == request.time
+        && request.resource.data.preview == '';
+      allow update: if ticketMember(id) && (
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','at','from','preview','topic'])
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['topic'])
+            || (mine(id) && request.resource.data.topic in ['Atualização','Conta','Acesso remoto','Otimização','Outros'])))
+        || (mine(id) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','at','from','preview','remotePc','remoteAt'])
+          && request.resource.data.remotePc is string && request.resource.data.remotePc.matches('[0-9]{9}')
+          && request.resource.data.remoteAt == request.time && request.resource.data.status == 'open'))
+        && request.resource.data.status in ['open','closed'] && (adminActive() || request.resource.data.status == 'open')
+        && request.resource.data.at == request.time && request.resource.data.from == request.auth.uid
+        && request.resource.data.preview is string && request.resource.data.preview.size() <= 2000;
+      match /msgs/{mid} {
+        allow get: if ticketMember(id);
+        allow list: if ticketMember(id) && bounded(50);
+        allow create: if ticketMember(id) && getAfter(/databases/$(database)/documents/support/$(id)).data.status == 'open'
+          && validMsg() && request.resource.data.file == null;
+      }
+    }
+    match /socialProfiles/{id} {
+      allow get: if isActive();
+      allow create, update: if mine(id) && request.resource.data.keys().hasOnly(['bio','avatar','status','seen'])
+        && request.resource.data.bio is string && request.resource.data.bio.size() <= 160
+        && request.resource.data.avatar in ['👤','🎮','🚀','🐱','🌟','🎧','🎬','💻']
+        && request.resource.data.status in ['online','jogando','ausente','em chamada']
+        && request.resource.data.seen == request.time;
+    }
+    function channel(id) { return id in ['geral','duvidas','otimizacao','novidades','jogos']; }
+    function canPost() {
+      return isActive() && (!exists(/databases/$(database)/documents/communityMutes/$(request.auth.uid))
+        || get(/databases/$(database)/documents/communityMutes/$(request.auth.uid)).data.until <= request.time);
+    }
+    match /communityMutes/{uid} {
+      allow get: if mine(uid) || adminActive();
+      allow create, update: if adminActive() && request.resource.data.keys().hasOnly(['until'])
+        && request.resource.data.until is timestamp && request.resource.data.until > request.time
+        && request.resource.data.until <= request.time + duration.value(7, 'd');
+      allow delete: if adminActive();
+    }
+    match /community/{id}/msgs/{mid} {
+      allow get: if isActive() && channel(id);
+      allow list: if isActive() && channel(id) && bounded(50);
+      allow create: if channel(id) && (id == 'novidades' ? adminActive() : canPost())
+        && validMsg() && request.resource.data.file == null;
+      allow update: if channel(id) && canPost() && ownReaction();
+      allow delete: if adminActive();
+    }
+    function callPeer(d) {
+      return signedIn() && (request.auth.uid == d.from || request.auth.uid == d.to);
+    }
+    function peerText(s) { return s is string && s.matches('[A-Za-z0-9_-]{16,80}'); }
+    match /calls/{id} {
+      allow get: if isActive() && callPeer(resource.data);
+      allow list: if isActive() && bounded(30) && callPeer(resource.data);
+      allow create: if isActive() && request.resource.data.keys().hasOnly(['from','to','kind','state','caller','receiver','at'])
+        && request.resource.data.from == request.auth.uid && request.resource.data.to != request.auth.uid
+        && friends(request.resource.data.from, request.resource.data.to)
+        && request.resource.data.kind in ['voice','video'] && request.resource.data.state == 'ringing'
+        && request.resource.data.receiver == '' && peerText(request.resource.data.caller)
+        && request.resource.data.at == request.time;
+      allow update: if mine(resource.data.to) && resource.data.state == 'ringing'
+        && request.time < resource.data.at + duration.value(45,'s')
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['state','receiver'])
+        && request.resource.data.state == 'accepted' && peerText(request.resource.data.receiver);
+      allow delete: if isActive() && callPeer(resource.data);
+    }
+    function roomLive(d) { return d.closed == false && request.time < d.at + duration.value(4,'h'); }
+    function roomPeer(d) { return signedIn() && request.auth.uid in d.members; }
+    function roomData(id) { return get(/databases/$(database)/documents/rooms/$(id)).data; }
+    match /rooms/{id} {
+      allow get: if isActive() && roomPeer(resource.data);
+      allow create: if isActive() && id.matches('[a-f0-9]{32}') && request.resource.data.keys().hasOnly(['owner','at','kind','members','closed','muted','paused'])
+        && request.resource.data.at == request.time && request.resource.data.owner == request.auth.uid
+        && request.resource.data.kind in ['meeting','cinema'] && request.resource.data.members == [request.auth.uid]
+        && request.resource.data.closed == false && request.resource.data.muted == false && request.resource.data.paused == false;
+      allow update: if isActive() && roomLive(resource.data) && (
+        (resource.data.owner == request.auth.uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['closed','muted','paused'])
+          && request.resource.data.closed is bool && request.resource.data.muted is bool && request.resource.data.paused is bool)
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
+          && request.resource.data.members is list && request.resource.data.members.size() <= 6
+          && request.resource.data.members.size() == request.resource.data.members.toSet().size()
+          && (request.resource.data.members.toSet() == resource.data.members.toSet().union([request.auth.uid].toSet())
+            || request.resource.data.members.toSet() == resource.data.members.toSet().difference([request.auth.uid].toSet()))));
+      match /members/{uid} {
+        allow get: if isActive() && roomPeer(roomData(id));
+        allow list: if isActive() && bounded(6) && roomPeer(roomData(id));
+        allow create, update: if mine(uid) && roomLive(roomData(id)) && roomPeer(roomData(id))
+          && request.resource.data.keys().hasOnly(['peer','hand','seen']) && peerText(request.resource.data.peer)
+          && request.resource.data.hand is bool && request.resource.data.seen == request.time;
+        allow delete: if mine(uid);
+      }
+      match /msgs/{mid} {
+        allow get: if isActive() && roomPeer(roomData(id));
+        allow list: if isActive() && bounded(50) && roomPeer(roomData(id));
+        allow create: if isActive() && roomPeer(roomData(id)) && roomLive(roomData(id))
+          && validMsg() && request.resource.data.file == null;
+        allow update: if isActive() && roomPeer(roomData(id)) && roomLive(roomData(id)) && ownReaction();
+      }
+    }
+
 
     // Pedidos de amizade: id = deQuem_paraQuem.
     match /friendReqs/{rid} {

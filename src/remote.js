@@ -7,6 +7,7 @@ const genId = () => String(Math.floor(100000000 + Math.random() * 899999999));
 
 let peer, myId = localStorage.shiinId || genId(), idRetries = 0;
 let pendingHost = null;
+let pendingPromptCancel = null;
 let resumeTok = null; // permite voltar sozinho se a conexão cair (sem pedir Aceitar de novo)
 let host = null;    // sessão em que MEU PC está sendo acessado
 let view = null;    // sessão em que EU estou acessando outro PC
@@ -82,7 +83,7 @@ async function startPeer() {
   });
 }
 ShiinAuth.onReady.push(() => { if (!peer || peer.destroyed) startPeer(); });
-ShiinAuth.onLock.push(() => { try { ringUnsub && ringUnsub(); } catch {} ringUnsub = null; if (pendingHost) { try { pendingHost.close(); } catch {} pendingHost = null; } try { endHost('Sessão encerrada.'); } catch {} try { closeView(); } catch {} try { peer && peer.destroy(); } catch {} netState('off', 'Faça login para usar'); });
+ShiinAuth.onLock.push(() => { try { ringUnsub && ringUnsub(); } catch {} ringUnsub = null; if (pendingHost) { if (pendingPromptCancel) pendingPromptCancel(pendingHost); try { pendingHost.close(); } catch {} pendingHost = null; } try { endHost('Sessão encerrada.'); } catch {} try { closeView(); } catch {} try { peer && peer.destroy(); } catch {} netState('off', 'Faça login para usar'); });
 $('#copyId').onclick = () => { shiin.copy(myId); toast('ID copiado!', 'ok'); };
 
 // ═════════ LADO DE QUEM É ACESSADO (host) ═════════
@@ -124,9 +125,9 @@ function onIncoming(conn) {
           setTimeout(() => conn.close(), 500);
         });
       } else askPermission(conn, name);
-    } else if (host && host.conn === conn) hostData(d);
+    } else if (host && host.conn === conn) { host.lastSeen = performance.now(); hostData(d); }
   });
-  conn.on('close', () => { if (pendingHost === conn) pendingHost = null; if (host && host.conn === conn) endHost('Conexão caiu — esperando o outro PC voltar…', true); });
+  conn.on('close', () => { if (pendingHost === conn) { pendingHost = null; if (pendingPromptCancel) pendingPromptCancel(conn); } if (host && host.conn === conn) endHost('Conexão caiu — esperando o outro PC voltar…', true); });
 }
 
 function askPermission(conn, name) {
@@ -136,12 +137,17 @@ function askPermission(conn, name) {
   const bar = $('#reqBar'); bar.style.transition = 'none'; bar.style.width = '100%';
   requestAnimationFrame(() => { bar.style.transition = 'width 30s linear'; bar.style.width = '0%'; });
   try { new Audio('data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAABErAAABAAgAZGF0YQAAAAA=').play(); } catch {}
+  let settled = false;
   const timeout = setTimeout(() => decide(false), 30000);
-  const decide = ok => {
-    clearTimeout(timeout); $('#reqModal').hidden = true;
+  const decide = (ok, closed = false) => {
+    if (settled) return;
+    settled = true; clearTimeout(timeout); $('#reqModal').hidden = true;
     $('#reqYes').onclick = $('#reqNo').onclick = null;
-    if (ok && pendingHost === conn && conn.open) acceptHost(conn, name); else { if (pendingHost === conn) pendingHost = null; try { conn.send({ t: 'rejected' }); } catch {} setTimeout(() => conn.close(), 500); }
+    pendingPromptCancel = null;
+    if (ok && pendingHost === conn && conn.open) acceptHost(conn, name);
+    else { if (pendingHost === conn) pendingHost = null; if (!closed) { try { conn.send({ t: 'rejected' }); } catch {} setTimeout(() => conn.close(), 500); } }
   };
+  pendingPromptCancel = candidate => { if (candidate === conn) decide(false, true); };
   $('#reqYes').onclick = () => decide(true);
   $('#reqNo').onclick = () => decide(false);
 }
@@ -155,6 +161,8 @@ async function acceptHost(conn, name, unattended, resumeWith) {
     pendingHost = null;
     stream.getVideoTracks()[0].contentHint = 'detail';
     host = { conn, name, stream, call: null, tok: resumeWith || (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now()) };
+    host.lastSeen = performance.now();
+    beginHostWatchdog(host);
     const startCall = () => { if (!host || host.conn !== conn || host.call) return; const c = peer.call(conn.peer, stream); host.call = c; { const hh = host; setTimeout(() => checkRelay(hh), 4000); } c.on('close', () => host && host.call === c && endHost('Conexão caiu — esperando o outro PC voltar…', true)); };
     if (conn.reverse) startCall();
     else if ((conn.shiinV || 1) >= 2) setTimeout(startCall, 6000); // visualizador novo chama; se não chamar em 6 s, chama daqui
@@ -257,9 +265,18 @@ async function startFallback() {
   try { v.srcObject = null; } catch {}
 }
 
+// Encerra sessão que ficou sem mensagens; somente token válido permite retomada.
+function beginHostWatchdog(h) {
+  h.watchdog = setInterval(() => {
+    if (host !== h) { clearInterval(h.watchdog); return; }
+    if (performance.now() - h.lastSeen > 8000) endHost('Conexão interrompida — aguardando reconexão.', true);
+  }, 1000);
+}
+
 function endHost(msg, resumable, quiet) {
   if (!host) return;
   const h = host; host = null;
+  clearInterval(h.watchdog);
   resumeTok = resumable ? { tok: h.tok, peer: h.conn.peer, name: h.name, until: Date.now() + 120000 } : null;
   if (h.fb) h.fb.stop = true;
   try { h.fconn && h.fconn.close(); } catch {}
@@ -271,6 +288,12 @@ function endHost(msg, resumable, quiet) {
   $('#hostPanel').hidden = true; $('#tbStatus').textContent = 'Sistema pronto';
   if (!quiet) toast(msg || 'Sessão encerrada.');
 }
+$('#remoteClear').onclick = () => {
+  resumeTok = null;
+  if (pendingHost) { const pending = pendingHost; pendingHost = null; if (pendingPromptCancel) pendingPromptCancel(pending); try { pending.close(); } catch {} }
+  if (host) endHost('Você encerrou o acesso ao seu PC.');
+  else toast('Pedidos e sessões presas foram limpos.');
+};
 $('#hostEnd').onclick = () => endHost('Você encerrou a sessão.');
 shiin.onForceEnd(() => endHost('Você encerrou a sessão.'));
 $('#hostSend').onclick = () => host && sendFiles(host.conn);

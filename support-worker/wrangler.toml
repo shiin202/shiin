@@ -1,0 +1,20 @@
+name = "shiin-ajuda"
+main = "worker.mjs"
+compatibility_date = "2026-12-06"
+
+[observability]
+enabled = false
+
+[vars]
+FIREBASE_PROJECT = "shiin-remote"
+GEMINI_MODEL = ""
+
+[[ratelimits]]
+name = "EDGE_LIMIT"
+namespace_id = "1001"
+simple = { limit = 12, period = 60 }
+
+[[ratelimits]]
+name = "USER_LIMIT"
+namespace_id = "1002"
+simple = { limit = 3, period = 60 }

@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('shiin', {
   openRestore: () => ipcRenderer.invoke('restore:open'),
   onLog: cb => ipcRenderer.on('log', (_, d) => cb(d)),
   stats: () => ipcRenderer.invoke('sys:stats'),
+  notifySocial: kind => ipcRenderer.send('social:notify', kind),
   disks: () => ipcRenderer.invoke('sys:disks'),
   gpuList: () => ipcRenderer.invoke('gpu:list'),
   gpuOpen: target => ipcRenderer.invoke('gpu:open', target),

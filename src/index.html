@@ -5,6 +5,7 @@
 <title>Shiin</title>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="auth.css">
+<link rel="stylesheet" href="social.css">
 </head>
 <body>
 <canvas id="bg"></canvas>
@@ -33,6 +34,7 @@
   <a data-p="rede"><i>📡</i><span>Rede & Ping</span></a>
   <a data-p="remoto"><i>⧉</i><span>Acesso Remoto</span></a>
   <a data-p="amigos"><i>👥</i><span>Amigos</span><b class="navbadge" id="reqBadge" hidden>0</b></a>
+  <a role="button" tabindex="0" data-shiin-social="chat"><i>▤</i><span>Conversas</span></a>
   <a data-p="dono" id="navDono" hidden><i>👑</i><span>Painel do Dono</span></a>
   <div class="side-foot">
     <div class="me"><b id="meNick">—</b><small id="meEmail"></small><button class="ghost sm" id="logoutBtn">Sair da conta</button></div>
@@ -89,6 +91,7 @@
         <div class="row"><span class="net" id="netState"><i></i>Conectando…</span><button class="ghost sm" id="copyId">Copiar</button></div>
         <p class="muted">Passe esse número para quem vai acessar seu PC.</p>
         <label class="sw"><input type="checkbox" id="allowCtl" checked><span></span>Permitir que controlem mouse e teclado</label>
+        <button class="ghost sm" id="remoteClear" style="margin-top:12px">Encerrar acesso ou pedido preso</button>
       </div>
       <div class="card">
         <h3>Acessar outro PC</h3>
@@ -135,6 +138,7 @@
   <!-- PAINEL DO DONO -->
   <section class="page" id="p-dono">
     <div class="ph"><h2>Painel do Dono</h2><p>Gere códigos de acesso, veja quem usa o Shiin e bloqueie quando precisar.</p></div>
+    <button class="ghost" data-shiin-social="staff">Chamados</button>
     <div class="grid2">
       <div class="card">
         <h3>Novo código de acesso</h3>
@@ -164,6 +168,7 @@
   <div class="vbar">
     <span class="vlive"><i></i>AO VIVO</span><span id="vInfo"></span><span id="vPing"></span>
     <div class="vbtns">
+      <button data-shiin-mic>Microfone</button>
       <button id="vSend">📤 Enviar arquivos</button>
       <button onclick="shiin.showFolder()">📂 Recebidos</button>
       <button id="vFull">⛶ Tela cheia</button>
@@ -211,5 +216,9 @@
 <script src="update.js"></script>
 <script src="dono.js"></script>
 <script src="amigos.js"></script>
+<script src="social-config.js"></script>
+<script src="social-data.js"></script>
+<script src="social.js"></script>
+<script src="social-media.js"></script>
 </body>
 </html>

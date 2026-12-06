@@ -2,6 +2,7 @@ const { app, BrowserWindow, ipcMain, desktopCapturer, screen, shell, dialog, Not
 const crypto = require('crypto');
 const { spawn, execSync } = require('child_process');
 const path = require('path');
+const { pathToFileURL } = require('url');
 const fs = require('fs');
 const os = require('os');
 // Instalar o registro antes de carregar o restante do aplicativo.
@@ -77,6 +78,33 @@ Write-Output 'Backup do registro salvo em ${bk.replace(/\\/g, '\\\\')}'`, log);
 }
 
 // ───────── Janela ─────────
+const appPage = pathToFileURL(path.join(__dirname, 'index.html')).href;
+function isAppFrame(frame) {
+  return !!win && frame && frame === win.webContents.mainFrame && frame.url === appPage;
+}
+
+function configureDisplayCapture(session) {
+  session.setDisplayMediaRequestHandler(async (request, callback) => {
+    let source;
+    try {
+      if (request.userGesture && request.videoRequested && isAppFrame(request.frame)) {
+        const sources = (await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } }))
+          .filter(item => item.name).slice(0, 18);
+        if (sources.length && isAppFrame(request.frame)) {
+          const { response } = await dialog.showMessageBox(win, {
+            type: 'question', title: 'Compartilhar no Shiin', message: 'Escolha o que transmitir',
+            detail: request.audioRequested ? 'O áudio inclui os sons do sistema, mesmo ao escolher uma janela.' : 'A imagem será exibida às pessoas da sala.',
+            buttons: ['Cancelar', ...sources.map(item => item.name.slice(0, 100))], cancelId: 0, defaultId: 0,
+            noLink: true
+          });
+          if (isAppFrame(request.frame) && response > 0) source = sources[response - 1];
+        }
+      }
+    } catch (e) { startupLog('Falha na seleção de tela: ' + e.message); }
+    callback(source ? { video: source, ...(request.audioRequested && process.platform === 'win32' ? { audio: 'loopback' } : {}) } : {});
+  });
+}
+
 function createWindow() {
   win = new BrowserWindow({
     width: 1280, height: 800, minWidth: 1050, minHeight: 680,
@@ -84,6 +112,7 @@ function createWindow() {
     icon: path.join(__dirname, 'icon.png'),
     webPreferences: { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, backgroundThrottling: false }
   });
+  configureDisplayCapture(win.webContents.session);
   win.webContents.on('did-fail-load', (_, code, description) => startupLog(`Falha ao abrir janela: ${code} ${description}`));
   win.webContents.on('render-process-gone', (_, details) => startupLog(`Janela encerrada: ${details.reason} (${details.exitCode})`));
   win.loadFile(path.join(__dirname, 'index.html')).catch(e => startupLog('Falha ao carregar interface: ' + (e.stack || e)));
@@ -106,6 +135,11 @@ app.on('window-all-closed', () => app.quit());
 app.on('before-quit', () => { quitting = true; try { inputProc && inputProc.kill(); } catch {} });
 
 // ───────── IPC: janela ─────────
+ipcMain.on('social:notify', (event, kind) => {
+  if (!isAppFrame(event.senderFrame) || !Notification.isSupported()) return;
+  new Notification({ title: 'Shiin', body: kind === 'Chamada recebida' ? 'Você tem uma chamada.' : 'Você tem uma nova atividade.' }).show();
+});
+
 ipcMain.on('win', (_, a) => {
   if (!win) return;
   if (a === 'min') win.minimize();
