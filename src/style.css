@@ -204,3 +204,5 @@ button:disabled{opacity:.4;pointer-events:none}
 /* Mantém todas as abas acessíveis em janelas menores. */
 .side{overflow-y:auto;overflow-x:hidden}
 .side a,.side-foot{flex-shrink:0}
+
+#vCanvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;z-index:1;background:#000}

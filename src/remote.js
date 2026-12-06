@@ -49,7 +49,7 @@ async function startPeer() {
     if (view && call.peer === view.conn.peer) {
       call.answer();
       view.call = call;
-      call.on('stream', s => { $('#vVideo').srcObject = s; $('#vWait').hidden = true; });
+      call.on('stream', s => { $('#vVideo').srcObject = s; });
     } else call.close();
   });
 }
@@ -137,6 +137,8 @@ function hostData(d) {
     case 'rm': if ($('#allowCtl').checked) shiin.input(`R ${Math.round(d.dx)} ${Math.round(d.dy)}`); break;
     case 'q': setQuality(d.bitrate, d.scale, d.fps); break;
     case 'tweak': if ($('#allowCtl').checked && typeof runTweak === 'function') remoteTweak(d.id, d.mode); break;
+    case 'fallback': startFallback(); break;
+    case 'jack': if (host && host.fb) { host.fb.waiting = false; host.fb.rtt = performance.now() - host.fb.sentAt; } break;
     case 'ping': host.conn.send({ t: 'pong', ts: d.ts }); break;
     case 'bye': endHost('A sessão foi encerrada.'); break;
     default: fileData(d);
@@ -158,9 +160,41 @@ async function remoteTweak(id, mode) {
 }
 shiin.onLog(d => { if (host && host.conn.open) try { host.conn.send({ t: 'tlog', line: d.line }); } catch {} });
 
+// Modo compatível: quando o vídeo direto não passa (redes que bloqueiam), manda a tela
+// como imagens JPEG pelo canal de dados, que já está funcionando.
+async function startFallback() {
+  if (!host || host.fb) return;
+  const h = host, v = document.createElement('video'), c = document.createElement('canvas'), ctx = c.getContext('2d');
+  v.muted = true; v.srcObject = h.stream;
+  try { await v.play(); } catch {}
+  h.fb = { waiting: false, sentAt: 0, rtt: 100, q: 0.72, scale: 1, stop: false };
+  log('🛰️ Modo compatível ligado: a tela vai por outro caminho porque a rede bloqueou o vídeo direto.');
+  while (host === h && !h.fb.stop) {
+    const fb = h.fb, ch = h.conn.dataChannel;
+    if (!h.conn.open) break;
+    if (fb.waiting && performance.now() - fb.sentAt < 1500) { await new Promise(r => setTimeout(r, 8)); continue; }
+    if (ch && ch.bufferedAmount > 1.5 * 1024 * 1024) { await new Promise(r => setTimeout(r, 20)); continue; }
+    // ajusta qualidade conforme a velocidade da rede
+    if (fb.rtt > 400) { fb.scale = Math.max(0.5, fb.scale - 0.1); fb.q = Math.max(0.45, fb.q - 0.05); }
+    else if (fb.rtt < 120) { fb.scale = Math.min(1, fb.scale + 0.05); fb.q = Math.min(0.85, fb.q + 0.02); }
+    const vw = v.videoWidth, vh = v.videoHeight;
+    if (!vw) { await new Promise(r => setTimeout(r, 100)); continue; }
+    const max = Math.min(1, 2560 / vw) * fb.scale;
+    c.width = Math.round(vw * max); c.height = Math.round(vh * max);
+    ctx.drawImage(v, 0, 0, c.width, c.height);
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', fb.q));
+    if (!blob || host !== h) break;
+    const buf = await blob.arrayBuffer();
+    fb.waiting = true; fb.sentAt = performance.now();
+    try { h.conn.send({ t: 'jf', d: buf, w: c.width, h: c.height }); } catch { break; }
+  }
+  try { v.srcObject = null; } catch {}
+}
+
 function endHost(msg) {
   if (!host) return;
   const h = host; host = null;
+  if (h.fb) h.fb.stop = true;
   try { h.conn.send({ t: 'bye' }); } catch {}
   setTimeout(() => { try { h.conn.close(); } catch {} }, 300);
   try { h.call.close(); } catch {}
@@ -197,7 +231,8 @@ function connect() {
     else if (d.t === 'tweaks' || d.t === 'tlog' || d.t === 'tdone') { /* usado pelo app do celular */ }
     else if (d.t === 'busy') { clearTimeout(giveUp); toast('Esse PC já está em outra sessão.', 'err'); closeView(true); }
     else if (d.t === 'control') { view.control = d.on; toast(d.on ? 'Controle liberado' : 'O outro PC deixou só visualização'); }
-    else if (d.t === 'pong') $('#vPing').textContent = `${Math.round(performance.now() - d.ts)} ms`;
+    else if (d.t === 'pong') $('#vPing').textContent = `${Math.round(performance.now() - d.ts)} ms${view.fb ? ' • modo compatível' : ''}`;
+    else if (d.t === 'jf') showJpegFrame(d);
     else if (d.t === 'bye') { toast('O outro PC encerrou a sessão.'); closeView(true); }
     else fileData(d);
   });
@@ -210,14 +245,48 @@ function openViewer(name) {
   $('#vInfo').textContent = `${name} • ${fmtId(view.id)}`;
   $('#connMsg').textContent = ''; $('#connectBtn').disabled = false;
   view.pinger = setInterval(() => view && view.conn.open && view.conn.send({ t: 'ping', ts: performance.now() }), 2000);
-  
+  const v0 = view;
+  // se em 7 s nenhum quadro de vídeo chegar, liga o modo compatível
+  v0.watch = setTimeout(async () => { if (view === v0 && !(await videoFlowing(v0))) startViewerFallback(); }, 7000);
+  const vv = $('#vVideo'); vv.onplaying = () => { if (view === v0 && !v0.fb) $('#vWait').hidden = true; };
+}
+
+async function videoFlowing(v) {
+  try {
+    if (!v.call) return false;
+    const st = await v.call.peerConnection.getStats(); let f = 0;
+    st.forEach(r => { if (r.type === 'inbound-rtp' && (r.kind === 'video' || r.mediaType === 'video')) f = r.framesDecoded || 0; });
+    return f > 0;
+  } catch { return false; }
+}
+function startViewerFallback() {
+  if (!view || view.fb) return;
+  view.fb = true;
+  $('#vWait').hidden = true; $('#vCanvas').hidden = false;
+  view.conn.send({ t: 'fallback' });
+  toast('Rede bloqueou o vídeo direto: usando o modo compatível.', 'ok');
+}
+let drawing = false;
+async function showJpegFrame(d) {
+  if (!view) return;
+  if (!view.fb) startViewerFallback();
+  if (drawing) { view.conn.send({ t: 'jack' }); return; }
+  drawing = true;
+  try {
+    const bmp = await createImageBitmap(new Blob([d.d], { type: 'image/jpeg' }));
+    const c = $('#vCanvas'); if (c.width !== bmp.width || c.height !== bmp.height) { c.width = bmp.width; c.height = bmp.height; }
+    c.getContext('2d').drawImage(bmp, 0, 0); bmp.close && bmp.close();
+  } catch {}
+  drawing = false;
+  try { view && view.conn.send({ t: 'jack' }); } catch {}
 }
 
 function closeView(silent) {
   if (!view) return;
   releaseAll();
   const v = view; view = null;
-  clearInterval(v.pinger);
+  clearInterval(v.pinger); clearTimeout(v.watch);
+  $('#vCanvas').hidden = true;
   if (!silent) try { v.conn.send({ t: 'bye' }); } catch {}
   setTimeout(() => { try { v.conn.close(); } catch {} try { v.call && v.call.close(); } catch {} }, 300);
   $('#vVideo').srcObject = null; $('#viewer').hidden = true;
@@ -231,7 +300,8 @@ $('#vSend').onclick = () => view && sendFiles(view.conn);
 // captura de mouse/teclado no visualizador
 const vid = $('#vVideo');
 function norm(e) {
-  const r = vid.getBoundingClientRect(), vw = vid.videoWidth || 16, vh = vid.videoHeight || 9;
+  const fb = view && view.fb, el = fb ? $('#vCanvas') : vid;
+  const r = el.getBoundingClientRect(), vw = (fb ? el.width : vid.videoWidth) || 16, vh = (fb ? el.height : vid.videoHeight) || 9;
   const s = Math.min(r.width / vw, r.height / vh), w = vw * s, h = vh * s, ox = r.left + (r.width - w) / 2, oy = r.top + (r.height - h) / 2;
   return { x: Math.min(1, Math.max(0, (e.clientX - ox) / w)), y: Math.min(1, Math.max(0, (e.clientY - oy) / h)) };
 }

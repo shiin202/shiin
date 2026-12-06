@@ -113,3 +113,5 @@ header{text-align:center;margin:10px 0 22px}
 .newcode{display:flex;align-items:center;gap:10px;margin-top:12px;padding:12px;border-radius:14px;background:rgba(45,255,154,.08);border:1px solid rgba(45,255,154,.4)}
 .newcode span{flex:1;font:800 17px monospace;letter-spacing:1px;color:var(--ok);user-select:text;-webkit-user-select:text}
 .newcode button{background:var(--ok);color:#051018;font-weight:800;border-radius:10px;padding:8px 12px}
+
+#fbCanvas{position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none}

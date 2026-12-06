@@ -139,11 +139,13 @@ function onData(d, giveUp) {
       savePc(sess.id, d.name, sess.pass);
       sess.pinger = setInterval(() => send({ t: 'ping', ts: performance.now() }), 2000);
       autoQuality();
+      { const s0 = sess; s0.watch = setTimeout(async () => { if (sess === s0 && !(await videoFlowing(s0))) startFallbackView(); }, 7000); }
       break;
     case 'rejected': clearTimeout(giveUp); endSession(true, d.why || 'O PC recusou o acesso.'); break;
     case 'busy': clearTimeout(giveUp); endSession(true, 'Esse PC já está em outra sessão.'); break;
     case 'control': sess.control = d.on; toast(d.on ? 'Controle liberado' : 'O PC deixou só visualização'); break;
-    case 'pong': $('#ping').textContent = Math.round(performance.now() - d.ts) + ' ms'; break;
+    case 'pong': $('#ping').textContent = Math.round(performance.now() - d.ts) + ' ms' + (sess.fb ? ' • compatível' : ''); break;
+    case 'jf': showJpegFrame(d); break;
     case 'bye': endSession(true, 'O PC encerrou a sessão.'); break;
     case 'tweaks': sess.tweaks = d.list || []; drawTweaks(); break;
     case 'tlog': { const l = $('#optLog'); l.textContent += d.line + '\n'; l.scrollTop = l.scrollHeight; break; }
@@ -162,7 +164,7 @@ function openSession() {
 function endSession(silent, msg) {
   if (!sess) return;
   const s = sess; sess = null;
-  clearInterval(s.pinger);
+  clearInterval(s.pinger); clearTimeout(s.watch); $('#fbCanvas').hidden = true; $('#video').hidden = false;
   if (s.waitT) { clearTimeout(s.waitT.timer); s.waitT.resolve(false); s.waitT = null; }
   s.downs.forEach(k => { try { s.conn.send({ t: 'k', vk: k, e: 0, up: true }); } catch {} });
   if (!silent) try { s.conn.send({ t: 'bye' }); } catch {}
@@ -175,8 +177,37 @@ function endSession(silent, msg) {
 // ───────── Imagem: encaixe, zoom e cursor ─────────
 const view = { z: 1, ox: 0, oy: 0, s: 1 };
 const cur = { x: .5, y: .5 };
+const srcEl = () => (sess && sess.fb) ? $('#fbCanvas') : $('#video');
+const srcW = () => (sess && sess.fb) ? $('#fbCanvas').width : $('#video').videoWidth;
+const srcH = () => (sess && sess.fb) ? $('#fbCanvas').height : $('#video').videoHeight;
+// ───────── Modo compatível: tela por imagens quando a rede bloqueia o vídeo direto ─────────
+async function videoFlowing(x) {
+  try { if (!x.call) return false; const st = await x.call.peerConnection.getStats(); let f = 0;
+    st.forEach(r => { if (r.type === 'inbound-rtp' && (r.kind === 'video' || r.mediaType === 'video')) f = r.framesDecoded || 0; }); return f > 0; } catch { return false; }
+}
+function startFallbackView() {
+  if (!sess || sess.fb) return;
+  sess.fb = true; $('#wait').hidden = true; $('#video').hidden = true; $('#fbCanvas').hidden = false;
+  send({ t: 'fallback' }); toast('Rede bloqueou o vídeo direto: usando o modo compatível.', 'ok');
+}
+let fbDrawing = false;
+async function showJpegFrame(d) {
+  if (!sess) return;
+  if (!sess.fb) startFallbackView();
+  if (fbDrawing) { send({ t: 'jack' }); return; }
+  fbDrawing = true;
+  try {
+    const bmp = await createImageBitmap(new Blob([d.d], { type: 'image/jpeg' }));
+    const c = $('#fbCanvas'), resized = c.width !== bmp.width || c.height !== bmp.height;
+    if (resized) { c.width = bmp.width; c.height = bmp.height; }
+    c.getContext('2d').drawImage(bmp, 0, 0); bmp.close && bmp.close();
+    if (resized) layout();
+  } catch {}
+  fbDrawing = false; send({ t: 'jack' });
+}
+
 function layout() {
-  const v = $('#video'), vw = v.videoWidth || 1920, vh = v.videoHeight || 1080, W = innerWidth, H = innerHeight;
+  const v = srcEl(), vw = srcW() || 1920, vh = srcH() || 1080, W = innerWidth, H = innerHeight;
   v.style.width = vw + 'px'; v.style.height = vh + 'px';
   const s0 = Math.min(W / vw, H / vh); view.s = s0 * view.z;
   const dw = vw * view.s, dh = vh * view.s;
@@ -210,7 +241,7 @@ function sendCursor(force) {
   layout();
 }
 function pointToCursor(px, py) {
-  const v = $('#video'), dw = (v.videoWidth || 1920) * view.s, dh = (v.videoHeight || 1080) * view.s;
+  const dw = (srcW() || 1920) * view.s, dh = (srcH() || 1080) * view.s;
   cur.x = Math.min(1, Math.max(0, (px - view.ox) / dw)); cur.y = Math.min(1, Math.max(0, (py - view.oy) / dh));
 }
 const click = (b = 0) => { if (!can()) return; send({ t: 'm', x: cur.x, y: cur.y }); send({ t: 'md', b }); send({ t: 'mu', b }); flashDot(); };
