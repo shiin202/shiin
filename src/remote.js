@@ -113,6 +113,9 @@ function onIncoming(conn) {
           return acceptHost(conn, nm, false, tok);
         }
       }
+      // O mesmo aparelho voltou (ex.: fechou e abriu o app): troca a sessão velha pela nova em vez de dizer "ocupado".
+      if (host && host.conn !== conn && host.conn.peer === conn.peer) endHost(null, false, true);
+      if (pendingHost && pendingHost !== conn && pendingHost.peer === conn.peer) { try { pendingHost.close(); } catch {} pendingHost = null; $('#reqModal').hidden = true; }
       if (host || pendingHost || $('#reqModal').hidden === false) { conn.send({ t: 'busy' }); return setTimeout(() => conn.close(), 500); }
       pendingHost = conn;
       const name = String(d.name || 'Alguém').slice(0, 40);

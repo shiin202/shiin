@@ -241,7 +241,19 @@ function endSession(silent, msg) {
 
 // O Android pode fechar o processo sem disparar eventos de rede. Aviso é melhor esforço;
 // o PC também usa um limite de inatividade caso o aviso não chegue.
-window.shiinCloseForBackground = () => { if (sess) endSession(false, 'Sessão encerrada ao sair do aplicativo.'); };
+// Saiu do app por alguns segundos: "estaciona" a sessão (sem avisar 'bye'), para voltar sem pedir
+// Aceitar de novo (o PC guarda a vaga por 2 min). Fechou o app de vez (final=true): encerra e libera o PC.
+window.shiinCloseForBackground = final => {
+  if (!sess) return;
+  const s = sess;
+  if (final || !s.accepted || !s.tok) return endSession(false, 'Sessão encerrada ao sair do aplicativo.');
+  s.parked = true; s.accepted = false; s.resuming = false;
+  clearInterval(s.pinger); clearTimeout(s.watch);
+  try { s.fconn && s.fconn.close(); } catch {} s.fconn = null;
+  const call = s.call; s.call = null; try { call && call.close(); } catch {}
+  const old = s.conn; s.conn = { peer: old.peer, open: false, send() {}, close() {} }; try { old.close(); } catch {}
+};
+window.shiinForeground = () => { if (sess && sess.parked) { sess.parked = false; dropped(sess); } };
 window.addEventListener('pagehide', () => { if (sess) { try { sess.conn.send({ t: 'bye' }); } catch {} } });
 
 // ───────── Imagem: encaixe, zoom e cursor ─────────

@@ -63,3 +63,9 @@ Suba `"version"` no `package.json` antes de compilar. Na branch `updates`, publi
 - O botão Entrar com Discord abre o aplicativo instalado e usa um código temporário com o comando `/shiin-cinema`, registrado no servidor do dono. Os botões das duas salas também abrem o aplicativo Discord. O Windows guarda neste PC a fonte escolhida por sala. A chamada e o clique para iniciar a exibição são necessários para transmitir.
 - A entrada mostra o estado do vínculo antes da programação. A prévia das poltronas fica recolhida até ser aberta e, dentro da sala, os controles de transmissão aparecem acima da tela do Cinema. O seletor de tela permite cancelar e tentar de novo.
 - Validação pendente entre aparelhos reais: atualização do Windows a partir da versão anterior, instalação sobre a versão anterior no Android, entrada e troca entre as chamadas, escolha de assentos e reprodução com áudio do Windows para o Android.
+
+## Revisão do Claude (06/12, PC 1.4.6 / Android 1.3.9)
+- Revisado: segredos (nada vazado), regras do Firestore (ok), XSS no chat/painéis (ok, tudo escapado), acesso remoto ponta a ponta (ok).
+- Android: sair do app por alguns segundos agora **estaciona** a sessão (`shiinCloseForBackground()` sem `bye`); ao voltar (`onResume` → `shiinForeground()`) reconecta com o `tok` sem pedir Aceitar. Fechar o app de vez (`onDestroy` → `shiinCloseForBackground(true)`) encerra e libera o PC.
+- PC: se o **mesmo aparelho** (mesmo `conn.peer`) conectar de novo, a sessão/pedido velho é trocado pelo novo em vez de responder `busy`.
+- Testes `social-ui` e `social-rules` precisam de `jsdom` e `@firebase/rules-unit-testing` (+ emulador) instalados para rodar.
