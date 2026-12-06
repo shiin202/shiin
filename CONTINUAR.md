@@ -69,3 +69,4 @@ Suba `"version"` no `package.json` antes de compilar. Na branch `updates`, publi
 - Android: sair do app por alguns segundos agora **estaciona** a sessão (`shiinCloseForBackground()` sem `bye`); ao voltar (`onResume` → `shiinForeground()`) reconecta com o `tok` sem pedir Aceitar. Fechar o app de vez (`onDestroy` → `shiinCloseForBackground(true)`) encerra e libera o PC.
 - PC: se o **mesmo aparelho** (mesmo `conn.peer`) conectar de novo, a sessão/pedido velho é trocado pelo novo em vez de responder `busy`.
 - Testes `social-ui` e `social-rules` precisam de `jsdom` e `@firebase/rules-unit-testing` (+ emulador) instalados para rodar.
+- PC 1.4.7 / Android 1.4.0: o último movimento do mouse/dedo sempre é enviado (antes era descartado pelo limitador e o cursor parava antes do lugar).

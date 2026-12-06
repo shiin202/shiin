@@ -326,8 +326,12 @@ let mode = store.get('mode', 'trackpad');
 const modeName = () => mode === 'trackpad' ? 'Trackpad' : 'Toque direto';
 $('#modeLbl').textContent = modeName();
 let lastSend = 0;
+let cursorTail = null;
 function sendCursor(force) {
-  const n = performance.now(); if (!force && n - lastSend < 16) return; lastSend = n;
+  const n = performance.now();
+  clearTimeout(cursorTail);
+  if (!force && n - lastSend < 12) { cursorTail = setTimeout(() => sendCursor(true), 12 - (n - lastSend)); layout(); return; } // o último ponto sempre chega
+  lastSend = n;
   if (can()) send({ t: 'm', x: cur.x, y: cur.y });
   layout();
 }

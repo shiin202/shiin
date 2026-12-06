@@ -494,7 +494,15 @@ function norm(e) {
 }
 const can = () => view && view.accepted && view.control && view.conn.open;
 let lastMove = 0;
-vid.addEventListener('mousemove', e => { const n = performance.now(); if (!can() || n - lastMove < 12) return; lastMove = n; const p = norm(e); view.conn.send({ t: 'm', x: p.x, y: p.y }); });
+// Movimento do mouse: no máximo 1 envio a cada ~8 ms, mas o ÚLTIMO ponto sempre chega (o cursor não para antes do lugar).
+let moveTail = null;
+vid.addEventListener('mousemove', e => {
+  if (!can()) return;
+  const p = norm(e), n = performance.now();
+  clearTimeout(moveTail);
+  if (n - lastMove >= 8) { lastMove = n; view.conn.send({ t: 'm', x: p.x, y: p.y }); }
+  else moveTail = setTimeout(() => { if (can()) { lastMove = performance.now(); view.conn.send({ t: 'm', x: p.x, y: p.y }); } }, 8 - (n - lastMove));
+});
 vid.addEventListener('mousedown', e => { if (!can()) return; vid.focus(); const p = norm(e); view.conn.send({ t: 'm', x: p.x, y: p.y }); view.conn.send({ t: 'md', b: e.button }); e.preventDefault(); });
 vid.addEventListener('mouseup', e => { if (can()) view.conn.send({ t: 'mu', b: e.button }); e.preventDefault(); });
 vid.addEventListener('contextmenu', e => e.preventDefault());
