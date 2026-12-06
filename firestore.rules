@@ -198,34 +198,140 @@ service cloud.firestore {
     function roomLive(d) { return d.closed == false && request.time < d.at + duration.value(4,'h'); }
     function roomPeer(d) { return signedIn() && request.auth.uid in d.members; }
     function roomData(id) { return get(/databases/$(database)/documents/rooms/$(id)).data; }
+    function cinemaIssuer() {
+      return signedIn()
+        && get(/databases/$(database)/documents/cinemaConfig/issuer).data.uid == request.auth.uid;
+    }
+    function cinemaProof(uid) { return get(/databases/$(database)/documents/cinemaPresence/$(uid)).data; }
+    function cinemaId(id) { return id in ['sala1','sala2']; }
+    function canWatch(d) {
+      return d.kind == 'meeting' || (cinemaProof(request.auth.uid).room == d.slot
+        && request.time < cinemaProof(request.auth.uid).checkedAt + duration.value(65,'s'));
+    }
+    match /cinemaConfig/issuer {
+      allow get, delete: if adminActive();
+      allow create, update: if adminActive() && request.resource.data.keys().hasOnly(['uid'])
+        && request.resource.data.uid is string && request.resource.data.uid.size() > 0 && request.resource.data.uid.size() <= 128;
+    }
+    match /cinemaSchedule/{id} {
+      allow get: if isActive() && cinemaId(id);
+      allow create, update: if adminActive() && cinemaId(id)
+        && request.resource.data.keys().hasOnly(['title','startsAt','editedAt'])
+        && request.resource.data.title is string && request.resource.data.title.size() >= 1 && request.resource.data.title.size() <= 90
+        && (request.resource.data.startsAt == null || request.resource.data.startsAt is timestamp)
+        && request.resource.data.editedAt == request.time;
+      allow delete: if adminActive() && cinemaId(id);
+    }
+    match /cinemaPresence/{uid} {
+      allow get: if mine(uid);
+      allow create, update: if cinemaIssuer()
+        && get(/databases/$(database)/documents/users/$(uid)).data.blocked == false
+        && request.resource.data.keys().hasOnly(['checkedAt','room']) && request.resource.data.checkedAt == request.time
+        && cinemaId(request.resource.data.room);
+      allow delete: if cinemaIssuer();
+    }
+    function newCinema(id, d) {
+      return cinemaId(id) && d.slot == id && d.kind == 'cinema' && canWatch(d)
+        && d.keys().hasOnly(['slot','show','owner','at','kind','members','closed','muted','paused','seats'])
+        && d.seats == {}
+        && d.show is string && d.show.matches('[a-f0-9]{32}') && d.owner == ''
+        && d.members == [request.auth.uid] && d.at == request.time
+        && d.closed == false && d.muted == false && d.paused == false;
+    }
+    function freshCinemaMember(id, uid) {
+      return exists(/databases/$(database)/documents/rooms/$(id)/members/$(uid))
+        && get(/databases/$(database)/documents/rooms/$(id)/members/$(uid)).data.show == roomData(id).show
+        && request.time < get(/databases/$(database)/documents/rooms/$(id)/members/$(uid)).data.voiceAt + duration.value(65,'s');
+    }
+    function manageCinemaHost(id, d, next) {
+      return d.kind == 'cinema' && roomPeer(d) && next.paused == false
+        && next.diff(d).affectedKeys().hasOnly(['owner','paused'])
+        && ((d.owner == request.auth.uid && next.owner == '')
+          || (next.owner == request.auth.uid && adminActive() && canWatch(d)
+            && (d.owner == '' || !freshCinemaMember(id, d.owner))));
+    }
+    function removeStaleCinemaMember(id, d, next) {
+      let removed = d.members.removeAll(next.members);
+      return d.kind == 'cinema' && canWatch(d) && next.diff(d).affectedKeys().hasOnly(['members','seats'])
+        && next.members is list && removed.size() == 1 && next.members == d.members.removeAll(removed)
+        && cleanRemovedSeats(d, next, removed)
+        && !freshCinemaMember(id, removed[0]);
+    }
+    function cleanRemovedSeats(d, next, removed) {
+      return next.seats is map && next.seats.diff(d.seats).affectedKeys().hasOnly(removed)
+        && !next.seats.keys().hasAny(removed);
+    }
+    function changeRoomMembers(d, next) {
+      return next.diff(d).affectedKeys().hasOnly(d.kind == 'meeting' ? ['members'] : ['members','seats'])
+        && next.members is list && next.members.size() <= 6 && next.members.size() == next.members.toSet().size()
+        && ((next.members.toSet() == d.members.toSet().difference([request.auth.uid].toSet())
+            && (d.kind == 'meeting' || cleanRemovedSeats(d, next, [request.auth.uid])))
+          || (canWatch(d) && next.members.toSet() == d.members.toSet().union([request.auth.uid].toSet())
+            && (d.kind == 'meeting' || next.seats == d.seats)));
+    }
+    function changeRoomControls(d, next) {
+      return d.owner == request.auth.uid && next.diff(d).affectedKeys().hasOnly(['closed','muted','paused'])
+        && next.closed is bool && next.muted is bool && next.paused is bool
+        && (d.kind == 'meeting' || (adminActive() && next.closed == false && canWatch(d)));
+    }
+    function seatsValid(d, next) {
+      return next.seats is map && next.seats.size() <= 6 && next.seats.keys().hasOnly(d.members)
+        && next.seats.values().hasOnly([1,2,3,4,5,6]) && next.seats.values().toSet().size() == next.seats.size();
+    }
+    function changeCinemaSeat(id, d, next) {
+      let uid = request.auth.uid;
+      let affected = next.seats.diff(d.seats).affectedKeys();
+      let dropped = d.seats.keys().removeAll(next.seats.keys());
+      return next.diff(d).affectedKeys().hasOnly(['seats']) && seatsValid(d, next)
+        && ((roomPeer(d) && affected.hasOnly([uid]) && (!next.seats.keys().hasAny([uid]) || canWatch(d)))
+          || (canWatch(d) && dropped.size() == 1 && affected.hasOnly(dropped)
+            && !freshCinemaMember(id, dropped[0])));
+    }
     match /rooms/{id} {
-      allow get: if isActive() && roomPeer(resource.data);
-      allow create: if isActive() && id.matches('[a-f0-9]{32}') && request.resource.data.keys().hasOnly(['owner','at','kind','members','closed','muted','paused'])
+      allow get: if isActive() && ((roomPeer(resource.data) && canWatch(resource.data))
+        || (cinemaId(id) && canWatch({'kind':'cinema','slot':id})));
+      allow create: if isActive() && (newCinema(id, request.resource.data) || (id.matches('[a-f0-9]{32}') && request.resource.data.keys().hasOnly(['owner','at','kind','members','closed','muted','paused'])
         && request.resource.data.at == request.time && request.resource.data.owner == request.auth.uid
-        && request.resource.data.kind in ['meeting','cinema'] && request.resource.data.members == [request.auth.uid]
-        && request.resource.data.closed == false && request.resource.data.muted == false && request.resource.data.paused == false;
-      allow update: if isActive() && roomLive(resource.data) && (
-        (resource.data.owner == request.auth.uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['closed','muted','paused'])
-          && request.resource.data.closed is bool && request.resource.data.muted is bool && request.resource.data.paused is bool)
-        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members'])
-          && request.resource.data.members is list && request.resource.data.members.size() <= 6
-          && request.resource.data.members.size() == request.resource.data.members.toSet().size()
-          && (request.resource.data.members.toSet() == resource.data.members.toSet().union([request.auth.uid].toSet())
-            || request.resource.data.members.toSet() == resource.data.members.toSet().difference([request.auth.uid].toSet()))));
+        && request.resource.data.kind == 'meeting' && request.resource.data.members == [request.auth.uid]
+        && request.resource.data.closed == false && request.resource.data.muted == false && request.resource.data.paused == false));
+      function updateLiveRoom(d, next) {
+        return manageCinemaHost(id, d, next) || removeStaleCinemaMember(id, d, next)
+          || (d.kind == 'cinema' && changeCinemaSeat(id, d, next))
+          || changeRoomControls(d, next) || changeRoomMembers(d, next);
+      }
+      allow update: if isActive() && (roomLive(resource.data)
+        ? updateLiveRoom(resource.data, request.resource.data)
+        : newCinema(id, request.resource.data));
       match /members/{uid} {
-        allow get: if isActive() && roomPeer(roomData(id));
-        allow list: if isActive() && bounded(6) && roomPeer(roomData(id));
-        allow create, update: if mine(uid) && roomLive(roomData(id)) && roomPeer(roomData(id))
-          && request.resource.data.keys().hasOnly(['peer','hand','seen']) && peerText(request.resource.data.peer)
+        function roomAfter() { return getAfter(/databases/$(database)/documents/rooms/$(id)).data; }
+        allow get: if isActive() && canWatch(roomData(id)) && (cinemaId(id) || roomPeer(roomData(id)));
+        allow list: if isActive() && bounded(6) && roomPeer(roomData(id)) && canWatch(roomData(id));
+        allow create, update: if mine(uid) && roomLive(roomAfter()) && roomPeer(roomAfter())
+          && (roomAfter().kind == 'meeting'
+            ? request.resource.data.keys().hasOnly(['peer','hand','seen'])
+            : (canWatch(roomAfter()) && request.resource.data.keys().hasOnly(['peer','hand','seen','voiceAt','show'])
+              && request.resource.data.show == roomAfter().show
+              && request.resource.data.voiceAt == cinemaProof(uid).checkedAt))
+          && peerText(request.resource.data.peer)
           && request.resource.data.hand is bool && request.resource.data.seen == request.time;
         allow delete: if mine(uid);
       }
       match /msgs/{mid} {
-        allow get: if isActive() && roomPeer(roomData(id));
-        allow list: if isActive() && bounded(50) && roomPeer(roomData(id));
+        allow get: if isActive() && roomData(id).kind == 'meeting' && roomPeer(roomData(id));
+        allow list: if isActive() && bounded(50) && roomData(id).kind == 'meeting' && roomPeer(roomData(id));
         allow create: if isActive() && roomPeer(roomData(id)) && roomLive(roomData(id))
-          && validMsg() && request.resource.data.file == null;
-        allow update: if isActive() && roomPeer(roomData(id)) && roomLive(roomData(id)) && ownReaction();
+          && roomData(id).kind == 'meeting' && validMsg() && request.resource.data.file == null;
+        allow update: if isActive() && roomPeer(roomData(id)) && roomLive(roomData(id)) && roomData(id).kind == 'meeting' && ownReaction();
+      }
+      match /shows/{show}/msgs/{mid} {
+        function canChat() {
+          let d = roomData(id);
+          return isActive() && cinemaId(id) && roomPeer(d) && roomLive(d) && d.show == show && canWatch(d);
+        }
+        allow get: if canChat();
+        allow list: if canChat() && bounded(50);
+        allow create: if canChat() && validMsg() && request.resource.data.file == null;
+        allow update: if canChat() && ownReaction();
       }
     }
 

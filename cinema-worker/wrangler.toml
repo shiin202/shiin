@@ -1,0 +1,32 @@
+name = "shiin-cinema"
+main = "worker.mjs"
+compatibility_date = "2026-12-06"
+
+[observability]
+enabled = false
+
+[vars]
+PUBLIC_ORIGIN = "https://shiin-cinema.multichatpro.workers.dev"
+FIREBASE_PROJECT = "shiin-remote"
+DISCORD_APP_ID = "1579114459715215493"
+DISCORD_GUILD_ID = "1531714593951453204"
+DISCORD_VOICE_ID_SALA_1 = "1531714597344645223"
+DISCORD_VOICE_ID_SALA_2 = "1531714597344645224"
+
+[[durable_objects.bindings]]
+name = "CINEMA_SESSIONS"
+class_name = "CinemaSession"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["CinemaSession"]
+
+[[ratelimits]]
+name = "EDGE_LIMIT"
+namespace_id = "1003"
+simple = { limit = 45, period = 60 }
+
+[[ratelimits]]
+name = "START_LIMIT"
+namespace_id = "1004"
+simple = { limit = 4, period = 60 }

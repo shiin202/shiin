@@ -4,3 +4,6 @@ dist/
 android/app/build/
 android/.gradle/
 android/app/shiin.jks
+cinema-worker/.dev.vars*
+cinema-worker/.env*
+cinema-worker/.wrangler/

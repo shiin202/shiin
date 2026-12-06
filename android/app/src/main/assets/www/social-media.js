@@ -1,14 +1,16 @@
 (function () {
   'use strict';
-  const D = ShiinSocialData, U = ShiinSocial;
+  const D = ShiinSocialData, U = ShiinSocial, Cinema = ShiinCinema;
   const { el, row, button, field, notice, notify } = U;
   let connection, starting, pending = [], known = new Set(), stopInbox, call, room;
   let generation = 0;
   let inRemoteWith = '';
   let statusPanel = null;
   const media = el('div', null, 'sx-media');
-  const dock = row(button('Voltar à chamada ou sala', () => U.show(room ? 'rooms' : 'calls')),
-    button('Encerrar mídia', () => room ? leaveRoom(true) : endCall(true)));
+  const roomPage = r => r.kind === 'cinema' ? 'cinema' : 'rooms';
+  const canPresent = r => !!window.shiin && ShiinAuth.user?.role === 'admin' && r.data?.owner === r.me;
+  const dock = row(button('Voltar à chamada ou sala', () => U.show(room ? roomPage(room) : 'calls')),
+    button('Encerrar mídia', () => room ? exitRoom() : endCall(true)));
   dock.classList.add('sx-media-dock');
   media.hidden = true;
   dock.hidden = true;
@@ -65,12 +67,19 @@
 
   async function renderStatus() {
     media.hidden = !call && !room;
-    dock.hidden = media.hidden || U.isCurrent('calls') || U.isCurrent('rooms');
+    const inPanel = room ? U.isCurrent(roomPage(room)) : U.isCurrent('calls');
+    dock.hidden = media.hidden || inPanel;
     media.classList.toggle('sx-paused', !!room?.data?.paused);
     media.classList.toggle('sx-cinema', room?.kind === 'cinema');
-    const inPanel = U.isCurrent('calls') || U.isCurrent('rooms');
     const parent = inPanel ? U.root.querySelector('.sx-content') : document.body;
-    if (media.parentElement !== parent) parent.prepend(media);
+    if (room?.kind === 'cinema' && room.data && inPanel) {
+      const live = room.members.filter(m => isFresh(m.seen) && D.ms(m.voiceAt) > Date.now() - 70000).map(m => m.id);
+      const current = room;
+      Cinema.showStage(parent, media, current, new Set([current.me, ...live]), seat => sitCinema(current, seat));
+    } else {
+      if (media.parentElement !== parent) parent.prepend(media);
+      Cinema.clearStage();
+    }
     if (!statusPanel || !statusPanel.isConnected) return;
     const target = statusPanel;
     target.replaceChildren();
@@ -85,7 +94,7 @@
       ));
       target.append(button('Desligar', () => endCall(true)));
     }
-    if (room) drawRoomControls(target, room);
+    if (room && inPanel) drawRoomControls(target, room);
   }
 
   async function switchCamera(c) {
@@ -276,45 +285,145 @@
   function memberDoc(r, id = D.uid()) { return r.ref.collection('members').doc(id); }
   const codePattern = /^[a-f0-9]{32}$/;
 
+  const cinemaLifetime = 4 * 60 * 60 * 1000;
+  let deferCinemaEntry = false;
+  function exitRoom() {
+    if (room?.kind === 'cinema') deferCinemaEntry = true;
+    return leaveRoom(true);
+  }
+  async function cinemaVoiceAt(uid, slot) {
+    const snapshot = await D.doc('cinemaPresence/' + uid).get({ source: 'server' });
+    const proof = snapshot.data();
+    if (proof?.room !== slot || D.ms(proof.checkedAt) <= Date.now() - 65000) throw Error('Confirme que você está na chamada de voz desta sala.');
+    return proof.checkedAt;
+  }
+
+  async function refreshCinema(r) {
+    if (r.refreshing) return;
+    r.refreshing = true;
+    try {
+      const result = await Cinema.checkDiscord();
+      if (room !== r) return;
+      if (result.status !== 'ok') throw Error('Você saiu da chamada de voz do Cinema no Discord.');
+      if (result.room !== r.id) { await leaveRoom(true, true); if (!room && ShiinAuth.ready) await enterRoom('cinema', result.room); return; }
+      const voiceAt = await cinemaVoiceAt(r.me, r.id);
+      if (room !== r) return;
+      await memberDoc(r).update({ seen: D.stamp(), voiceAt, show: r.show });
+    } catch (e) {
+      if (room === r) { leaveRoom(true); notice(e.message); }
+    } finally { r.refreshing = false; }
+  }
+
+  async function joinCinema(r, voiceAt) {
+    const show = crypto.randomUUID().replace(/-/g, '');
+    const record = (tx, showing) => {
+      tx.set(memberDoc(r), { peer: r.peer.id, hand: false, seen: D.stamp(), voiceAt, show: showing });
+      return showing;
+    };
+    const join = () => D.db().runTransaction(async transaction => {
+      const snapshot = await transaction.get(r.ref);
+      const current = snapshot.data();
+      if (!current || current.closed || D.ms(current.at) <= Date.now() - cinemaLifetime) {
+        transaction.set(r.ref, { kind: 'cinema', slot: r.id, show, owner: '', members: [r.me], seats: {}, at: D.stamp(), closed: false, muted: false, paused: false });
+        return record(transaction, show);
+      }
+      if (!current.members.includes(r.me)) {
+        if (current.members.length >= 6) return '';
+        transaction.update(r.ref, { members: firebase.firestore.FieldValue.arrayUnion(r.me) });
+      }
+      return record(transaction, current.show);
+    });
+    const first = await join();
+    if (first) return first;
+    const pruned = await D.db().runTransaction(async transaction => {
+      const current = (await transaction.get(r.ref)).data();
+      if (!current || current.members.length < 6) return true;
+      for (const uid of current.members) {
+        const old = (await transaction.get(memberDoc(r, uid))).data();
+        if (old?.show === current.show && D.ms(old.voiceAt) > Date.now() - 70000) continue;
+        transaction.update(r.ref, 'members', current.members.filter(id => id !== uid), seatField(uid), firebase.firestore.FieldValue.delete());
+        return true;
+      }
+      return false;
+    });
+    const result = pruned && await join();
+    if (!result) throw Error('Esta sala está cheia.');
+    return result;
+  }
+
+  const seatField = uid => new firebase.firestore.FieldPath('seats', uid);
+  async function sitCinema(r, desired) {
+    if (room !== r) return;
+    return D.db().runTransaction(async tx => {
+      const data = (await tx.get(r.ref)).data();
+      if (room !== r || data?.show !== r.show || !data.members.includes(r.me)) return;
+      if (desired == null && data.seats[r.me]) return;
+      const occupied = new Set(Object.values(data.seats));
+      const seat = desired ?? [1, 2, 3, 4, 5, 6].find(i => !occupied.has(i));
+      if (!seat || seat === data.seats[r.me]) return;
+      if (occupied.has(seat)) throw Error('Essa poltrona acabou de ser ocupada. Escolha outra.');
+      tx.update(r.ref, seatField(r.me), seat);
+    });
+  }
+
   async function enterRoom(kind, code) {
     if (room || call) throw Error('Encerre a chamada ou sala atual primeiro.');
-    if (code && !codePattern.test(code)) throw Error('Código de sala inválido.');
+    if (kind === 'cinema' ? !Object.hasOwn(Cinema.roomNames, code) : code && !codePattern.test(code)) throw Error('Sala inválida.');
     const id = code || crypto.randomUUID().replace(/-/g, '');
     const me = D.uid();
+    if (kind === 'cinema') deferCinemaEntry = false;
     const r = { id, kind, me, ref: D.doc('rooms/' + id), base: placeholder(), members: [], links: new Map(), unsub: [], joined: false };
     room = r;
     try {
       const p = await getPeer();
       if (room !== r) return;
       r.peer = p;
-      if (code) await r.ref.update({ members: firebase.firestore.FieldValue.arrayUnion(me) });
+      const voiceAt = kind === 'cinema' ? await cinemaVoiceAt(me, id) : null;
+      if (room !== r) return;
+      if (kind === 'cinema') r.show = await joinCinema(r, voiceAt);
+      else if (code) await r.ref.update({ members: firebase.firestore.FieldValue.arrayUnion(me) });
       else await r.ref.set({ owner: me, kind, members: [me], at: D.stamp(), closed: false, muted: false, paused: false });
       r.joined = true;
       if (room !== r) { await leaveMembership(r); return; }
       r.data = (await r.ref.get({ source: 'server' })).data();
       if (room !== r) return;
-      r.kind = r.data.kind;
+      if (r.kind !== r.data.kind) throw Error('Use a aba correspondente ao código da sala.');
       if (r.kind === 'cinema' && window.Android) Android.setOrientation('landscape');
-      await memberDoc(r).set({ peer: p.id, hand: false, seen: D.stamp() });
+      if (r.kind === 'meeting') await memberDoc(r).set({ peer: p.id, hand: false, seen: D.stamp() });
       if (room !== r) { await leaveMembership(r); return; }
       r.unsub.push(r.ref.onSnapshot(s => {
         if (room !== r) return;
-        if (!s.exists || s.data().closed || !s.data().members.includes(me)) { leaveRoom(false); return; }
+        if (!s.exists || s.data().closed || !s.data().members.includes(me) || (r.show && s.data().show !== r.show)) { leaveRoom(false); return; }
         r.data = s.data();
+        if (r.kind === 'cinema' && !canPresent(r)) stopCinemaSource(r);
+        if (r.program && r.data.paused) r.program.player.pause();
         applyMedia(r);
         connectRoomPeers(r);
         renderStatus();
-      }, () => { if (room === r) { leaveRoom(false); notice('A sala ficou indisponível.'); } }));
-      r.unsub.push(r.ref.collection('members').limit(6).onSnapshot(s => {
+      }, () => { if (room === r) { leaveRoom(true); notice('A sala ficou indisponível.'); } }));
+      const membership = r.ref.collection('members');
+      const people = kind === 'cinema' ? membership.where('show', '==', r.show) : membership;
+      r.unsub.push(people.limit(6).onSnapshot(s => {
         if (room !== r) return;
         r.members = D.rows(s); connectRoomPeers(r); renderStatus();
       }, error));
       r.heartbeat = setInterval(() => {
         if (room !== r) return;
-        memberDoc(r).update({ seen: D.stamp() }).catch(() => {});
         connectRoomPeers(r);
-      }, 25000);
-      U.show('rooms');
+        if (r.kind === 'meeting') memberDoc(r).update({ seen: D.stamp() }).catch(() => {});
+      }, r.kind === 'cinema' ? 10000 : 25000);
+      if (r.kind === 'cinema') {
+        sitCinema(r).catch(() => {});
+        r.voiceTimer = setInterval(() => refreshCinema(r), 30000);
+        const check = () => { if (room === r && !document.hidden) refreshCinema(r); };
+        document.addEventListener('visibilitychange', check);
+        window.addEventListener('focus', check);
+        r.unsub.push(() => {
+          document.removeEventListener('visibilitychange', check);
+          window.removeEventListener('focus', check);
+        });
+      }
+      U.show(roomPage(r));
       renderStatus();
     } catch (e) {
       if (room === r) leaveRoom(true);
@@ -324,31 +433,42 @@
 
   async function leaveMembership(r) {
     if (!r.joined) return;
+    if (r.kind === 'cinema') {
+      await r.ref.update({ owner: '', paused: false }).catch(() => {});
+      await memberDoc(r, r.me).delete().catch(() => {});
+      const values = firebase.firestore.FieldValue;
+      await r.ref.update('members', values.arrayRemove(r.me), seatField(r.me), values.delete()).catch(() => {});
+      return;
+    }
     await memberDoc(r, r.me).delete().catch(() => {});
-    const data = (await r.ref.get({ source: 'server' }).catch(() => null))?.data();
-    if (data?.owner === r.me) await r.ref.update({ closed: true }).catch(() => {});
+    if (r.data?.owner === r.me) await r.ref.update({ closed: true }).catch(() => {});
     else await r.ref.update({ members: firebase.firestore.FieldValue.arrayRemove(r.me) }).catch(() => {});
   }
 
-  function leaveRoom(write) {
+  function leaveRoom(write, moving = false) {
     const r = room; room = null;
     if (!r) return;
     clearInterval(r.heartbeat);
+    clearInterval(r.voiceTimer);
     for (const fn of r.unsub) fn();
     for (const link of r.links.values()) { try { link.close(); } catch {} }
+    stopCinemaSource(r);
+    r.videoPicker?.remove();
     for (const s of [r.mic,r.camera,r.screen]) stop(s);
     if (r.kind === 'cinema' && window.Android) Android.setOrientation('auto');
     r.mix?.context.close().catch(() => {});
     r.base.dispose();
     Array.from(media.querySelectorAll('video')).forEach(v => { v.srcObject = null; v.remove(); });
-    if (write) leaveMembership(r).catch(() => {});
-    if (U.isCurrent('rooms')) U.show('rooms');
+    const cleanup = write ? leaveMembership(r).catch(() => {}) : undefined;
+    if (!moving && U.isCurrent(roomPage(r))) U.show(roomPage(r));
     renderStatus();
+    return cleanup;
   }
 
   function eligible(r, member) {
     if (!r.data || member.id === r.me || !isFresh(member.seen) || !r.data.members.includes(member.id)) return false;
-    return r.kind === 'meeting' || r.me === r.data.owner || member.id === r.data.owner;
+    if (r.kind === 'meeting') return true;
+    return D.ms(member.voiceAt) > Date.now() - 70000 && (r.me === r.data.owner || member.id === r.data.owner);
   }
 
   function dialFrom(r, member) {
@@ -356,8 +476,9 @@
   }
 
   function outbound(r) {
-    const camera = r.screen?.getVideoTracks()[0] || r.camera?.getVideoTracks()[0];
-    const mic = r.mix?.output.getAudioTracks()[0] || r.screen?.getAudioTracks()[0] || r.mic?.getAudioTracks()[0];
+    const source = r.kind === 'cinema' && canPresent(r) ? r.program?.stream || r.screen : r.kind === 'meeting' ? r.screen : null;
+    const camera = source?.getVideoTracks()[0] || r.camera?.getVideoTracks()[0];
+    const mic = r.mix?.output.getAudioTracks()[0] || source?.getAudioTracks()[0] || r.mic?.getAudioTracks()[0];
     return new MediaStream([
       !r.data?.paused && camera || r.base.stream.getVideoTracks()[0],
       !r.data?.paused && mic || r.base.stream.getAudioTracks()[0]
@@ -368,7 +489,7 @@
     if (room !== r) return;
     const mic = r.mic?.getAudioTracks()[0];
     if (mic) mic.enabled = !(r.data?.muted && r.me !== r.data.owner);
-    const desktopAudio = r.screen?.getAudioTracks()[0];
+    const desktopAudio = (r.program?.stream || r.screen)?.getAudioTracks()[0];
     if (r.mix && (r.mix.desktopAudio !== desktopAudio || r.mix.mic !== mic)) {
       r.mix.context.close().catch(() => {});
       r.mix = null;
@@ -386,7 +507,7 @@
         if (t && t !== sender.track) sender.replaceTrack(t).catch(error);
       }
     }
-    if (r.camera || r.screen) addVideo('self', stream, true);
+    if (r.camera || r.screen || r.program) addVideo('self', stream, true);
     else closeVideo('self');
   }
 
@@ -455,10 +576,14 @@
   }
 
   async function shareScreen(r) {
+    if (r.kind === 'cinema' && !canPresent(r)) return;
     if (r.screen) { stop(r.screen); r.screen = null; await applyMedia(r); renderStatus(); return; }
     if (!navigator.mediaDevices?.getDisplayMedia || !window.shiin) throw Error('Inicie o compartilhamento de tela no Shiin para Windows.');
+    const request = {};
+    r.sourceRequest = request;
     const stream = await navigator.mediaDevices.getDisplayMedia({ video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 30 } }, audio: r.kind === 'cinema' });
-    if (room !== r) return stop(stream);
+    if (room !== r || r.sourceRequest !== request || (r.kind === 'cinema' && !canPresent(r))) return stop(stream);
+    disposeFilm(r);
     r.screen = stream;
     stream.getVideoTracks()[0].onended = () => {
       if (room !== r || r.screen !== stream) return;
@@ -469,18 +594,107 @@
     renderStatus();
   }
 
+  function releaseFilm(program) {
+    program.player.pause();
+    stop(program.stream);
+    program.player.removeAttribute('src');
+    program.player.load();
+    program.player.remove();
+    URL.revokeObjectURL(program.url);
+  }
+
+  function disposeFilm(r) {
+    if (!r.program) return;
+    const program = r.program;
+    r.program = null;
+    releaseFilm(program);
+  }
+
+  function stopCinemaSource(r) {
+    if (r.kind !== 'cinema') return;
+    r.sourceRequest = null;
+    disposeFilm(r);
+    stop(r.screen);
+    r.screen = null;
+  }
+
+  async function playFilm(r, file) {
+    if (!file || room !== r || !canPresent(r)) return;
+    const player = el('video');
+    if (!player.captureStream) throw Error('A reprodução de arquivos exige o Shiin para Windows.');
+    const request = {};
+    r.sourceRequest = request;
+    const program = { player, name: file.name, url: URL.createObjectURL(file) };
+    player.hidden = true;
+    player.src = program.url;
+    document.body.append(player);
+    try {
+      await player.play();
+      program.stream = player.captureStream();
+      if (!program.stream.getVideoTracks().length) throw Error('O arquivo precisa ter uma faixa de vídeo compatível.');
+      if (room !== r || r.sourceRequest !== request || !canPresent(r)) { releaseFilm(program); return; }
+      disposeFilm(r);
+      stop(r.screen);
+      r.screen = null;
+      r.program = program;
+    } catch {
+      releaseFilm(program);
+      throw Error('O Shiin não conseguiu abrir este vídeo. Experimente MP4 ou WebM.');
+    }
+    player.addEventListener('ended', () => {
+      if (room !== r || r.program !== program) return;
+      disposeFilm(r);
+      applyMedia(r);
+      renderStatus();
+    }, { once: true });
+    if (r.data.paused) {
+      try { await r.ref.update({ paused: false }); }
+      catch (e) { if (r.program === program) disposeFilm(r); throw e; }
+    }
+    await applyMedia(r);
+    renderStatus();
+  }
+
+  function selectFilm(r) {
+    if (!canPresent(r)) return;
+    if (!r.videoPicker) {
+      const picker = r.videoPicker = el('input');
+      picker.type = 'file';
+      picker.accept = 'video/*,.mp4,.webm,.m4v';
+      picker.hidden = true;
+      picker.onchange = async () => {
+        const file = picker.files[0];
+        picker.value = '';
+        try { await playFilm(r, file); } catch (e) { notice(e.message); }
+      };
+      document.body.append(picker);
+    }
+    r.videoPicker.click();
+  }
+
+  async function pauseCinema(r) {
+    if (!canPresent(r)) return;
+    const paused = !r.data.paused;
+    if (!paused && r.program) await r.program.player.play();
+    try { await r.ref.update({ paused }); }
+    catch (e) { if (!paused) r.program?.player.pause(); throw e; }
+  }
+
   function drawRoomControls(target, r) {
     if (!r.data) { target.append(el('p', 'Entrando na sala…')); return; }
     const owner = r.me === r.data.owner;
-    const code = field('Código da sala', 32);
-    code.value = r.id; code.readOnly = true; code.onfocus = () => code.select();
-    target.append(el('p', (r.kind === 'cinema' ? 'Cinema' : 'Reunião') + ' · ' + r.data.members.length + '/6'), code,
-      row(button('Copiar código', async () => {
+    target.append(el('p', (r.kind === 'cinema' ? 'Cinema · ' + Cinema.roomNames[r.id] : 'Reunião') + ' · ' + r.data.members.length + '/6'));
+    if (r.kind === 'meeting') {
+      const code = field('Código da sala', 32);
+      code.value = r.id; code.readOnly = true; code.onfocus = () => code.select();
+      target.append(code, button('Copiar código', async () => {
         if (window.shiin?.copy) await shiin.copy(r.id);
         else if (window.Android?.copySocial) Android.copySocial(r.id);
         else await navigator.clipboard.writeText(r.id);
         toast('Código copiado.');
-      }), button('Sair da sala', () => leaveRoom(true))));
+      }));
+    }
+    target.append(button('Sair da sala', exitRoom));
     const list = el('div');
     target.append(list);
     for (const m of r.members.filter(m => r.data.members.includes(m.id) && isFresh(m.seen))) {
@@ -488,13 +702,16 @@
       U.name(m.id).then(n => { label.textContent = (m.hand ? '✋ ' : '') + n; });
       list.append(label, document.createTextNode('  '));
     }
-    const tools = row(button('Tela cheia', async () => {
+    const full = button('Tela cheia', async () => {
       if (window.Android) { Android.setOrientation('landscape'); media.classList.toggle('sx-expanded'); return; }
       if (document.fullscreenElement) await document.exitFullscreen();
       else await media.requestFullscreen();
-    }), button('Volume −', () => {
+    });
+    const tools = row(...(r.kind === 'meeting' ? [full] : []), button('Volume −', () => {
+      if (r.program) r.program.player.volume = Math.max(0, r.program.player.volume - .15);
       media.querySelectorAll('video').forEach(v => { if (!v.muted) v.volume = Math.max(0, v.volume - .15); });
     }), button('Volume +', () => {
+      if (r.program) r.program.player.volume = Math.min(1, r.program.player.volume + .15);
       media.querySelectorAll('video').forEach(v => { v.volume = Math.min(1, v.volume + .15); });
     }));
     if (r.kind === 'meeting') {
@@ -504,30 +721,45 @@
       }));
       if (owner) tools.append(button(r.data.muted ? 'Liberar microfones' : 'Silenciar participantes', () => r.ref.update({ muted: !r.data.muted })));
     }
-    if (r.kind === 'meeting' || owner) {
+    if (r.kind === 'meeting' || canPresent(r)) {
       if (window.shiin) tools.append(button(r.screen ? 'Parar compartilhamento' : 'Compartilhar tela', () => shareScreen(r)));
     }
     if (r.kind === 'cinema') {
-      if (owner) {
-        tools.append(button(r.data.paused ? 'Retomar transmissão' : 'Pausar transmissão', () => r.ref.update({ paused: !r.data.paused })));
-        tools.append(button(r.mic ? 'Desligar voz' : 'Ligar voz', () => toggleTrack(r, 'mic', { audio: true })));
+      if (!r.data.owner) target.append(el('p', 'Aguardando o dono iniciar a sessão.'));
+      if (window.shiin && ShiinAuth.user?.role === 'admin' && !owner) tools.append(button('Preparar exibição', async () => {
+        await r.ref.update({ owner: r.me, paused: false });
+      }));
+      if (canPresent(r)) {
+        tools.append(button('Escolher vídeo do PC', () => selectFilm(r)));
+        if (r.program || r.screen) tools.append(button(r.data.paused ? 'Retomar exibição' : 'Pausar exibição', () => pauseCinema(r)));
+        if (r.program) tools.append(button('Encerrar vídeo', async () => { disposeFilm(r); await applyMedia(r); renderStatus(); }));
+        if (r.program) target.append(el('p', 'Em exibição · ' + r.program.name));
       }
-      for (const emoji of U.emojis) tools.append(button(emoji, () => D.sendMessage('rooms/' + r.id + '/msgs', emoji)));
+      for (const emoji of U.emojis) tools.append(button(emoji, () => D.sendMessage(roomMessages(r), emoji)));
     }
     target.append(tools);
   }
 
   U.register('calls', 'Chamadas', dialPanel);
-  U.register('rooms', 'Salas', target => {
+  const roomMessages = r => 'rooms/' + r.id + (r.show ? '/shows/' + r.show : '') + '/msgs';
+  function roomPanel(target, kind) {
     statusPanel = el('div');
     target.append(statusPanel);
-    if (!room) {
+    if (room && room.kind !== kind) {
+      target.append(button('Voltar à sala em andamento', () => U.show(roomPage(room))));
+    } else if (!room && kind === 'cinema') {
+      Cinema.lobby(target, enterRoom, deferCinemaEntry);
+    } else if (!room) {
       const code = field('Código recebido', 32);
       target.append(row(button('Criar reunião', () => enterRoom('meeting'), 'primary'),
-        button('Criar cinema', () => enterRoom('cinema')), code, button('Entrar', () => enterRoom('', code.value.trim().toLowerCase()))));
+        code, button('Entrar', () => {
+          const entered = code.value.trim().toLowerCase();
+          if (!codePattern.test(entered)) throw Error('Informe o código da reunião.');
+          return enterRoom('meeting', entered);
+        })));
     } else {
-      const path = 'rooms/' + room.id + '/msgs';
-      U.timeline(target, { path, react: true, send: text => D.sendMessage(path, text), onNew: message => {
+      const path = roomMessages(room);
+      if (room.kind !== 'cinema' || room.show) U.timeline(target, { path, react: true, send: text => D.sendMessage(path, text), onNew: message => {
         if (room?.kind !== 'cinema' || !U.emojis.includes(message.text)) return;
         const reaction = el('span', message.text, 'sx-reaction');
         media.append(reaction);
@@ -535,12 +767,16 @@
       } });
     }
     renderStatus();
-  });
+  }
+  U.register('rooms', 'Reuniões', target => roomPanel(target, 'meeting'));
+  U.register('cinema', 'Cinema', target => roomPanel(target, 'cinema'));
   ShiinAuth.onReady.push(startInbox);
   ShiinAuth.onLock.push(() => {
     generation++;
     stopInbox?.(); stopInbox = null; pending = [];
     endCall(false); leaveRoom(false);
+    deferCinemaEntry = false;
+    Cinema.reset();
     connection?.destroy(); connection = null; starting = null;
   });
   window.addEventListener('pagehide', () => { endCall(true); leaveRoom(true); });

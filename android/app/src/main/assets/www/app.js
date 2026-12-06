@@ -539,6 +539,7 @@ function fileData(d) {
 
 // ───────── Voltar do Android ─────────
 window.onBack = () => {
+  if (window.ShiinCinema?.exitFullscreen()) return true;
   if (window.ShiinSocial?.isOpen()) { window.ShiinSocial.hide(); return true; }
   if (!$('#authGate')?.hidden) return false;
   if (!$('#ask').hidden) { $('#ask').hidden = true; return true; }

@@ -537,6 +537,6 @@
     baseAccount = ''; chatRows = []; contacts = []; supportHistory = []; profileNames.clear(); socialProfiles.clear(); body.replaceChildren();
   });
   if (ShiinAuth.ready) startBase();
-  window.ShiinSocial = { el, row, button, field, notify, notice, name, getContacts, show, hide, register, listen, chatWith, sendHelp, timeline,
+  window.ShiinSocial = { el, row, button, field, notify, notice, name, socialProfile, getContacts, show, hide, register, listen, chatWith, sendHelp, timeline,
     isOpen: () => !root.hidden, isCurrent: key => current === key, emojis, root };
 })();

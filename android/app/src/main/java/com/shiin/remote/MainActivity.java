@@ -278,6 +278,19 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))));
         }
         @JavascriptInterface
+        public void openCinemaDiscord(String url) {
+            if (url == null || url.length() > 2048) return;
+            Uri destination = Uri.parse(url);
+            String path = destination.getPath();
+            if (!"https".equals(destination.getScheme()) || !"discord.com".equals(destination.getHost())
+                    || (destination.getPort() != -1 && destination.getPort() != 443) || destination.getUserInfo() != null
+                    || path == null || !("/oauth2/authorize".equals(path) || path.matches("/channels/\\d{16,22}/\\d{16,22}"))) return;
+            runOnUiThread(() -> {
+                try { startActivity(new Intent(Intent.ACTION_VIEW, destination)); }
+                catch (android.content.ActivityNotFoundException ignored) {}
+            });
+        }
+        @JavascriptInterface
         public void setOrientation(String mode) {
             runOnUiThread(() -> setRequestedOrientation(
                 "portrait".equals(mode) ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT

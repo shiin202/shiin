@@ -140,6 +140,17 @@ ipcMain.on('social:notify', (event, kind) => {
   new Notification({ title: 'Shiin', body: kind === 'Chamada recebida' ? 'Você tem uma chamada.' : 'Você tem uma nova atividade.' }).show();
 });
 
+ipcMain.handle('cinema:discord', async (event, value) => {
+  if (!isAppFrame(event.senderFrame) || typeof value !== 'string' || value.length > 2048) return false;
+  try {
+    const url = new URL(value);
+    const allowed = url.pathname === '/oauth2/authorize' || /^\/channels\/\d{16,22}\/\d{16,22}$/.test(url.pathname);
+    if (url.origin !== 'https://discord.com' || url.username || url.password || !allowed) return false;
+    await shell.openExternal(url.href);
+    return true;
+  } catch { return false; }
+});
+
 ipcMain.on('win', (_, a) => {
   if (!win) return;
   if (a === 'min') win.minimize();
