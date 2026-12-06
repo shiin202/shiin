@@ -124,7 +124,7 @@ function connect(id, pass) {
   openSession();
   $('#waitTxt').textContent = pass ? 'Entrando com a senha…' : 'Esperando alguém no PC tocar em Aceitar…';
   const giveUp = setTimeout(() => { if (sess && !sess.accepted) endSession(true, 'O PC não respondeu.'); }, 40000);
-  conn.on('open', () => conn.send({ t: 'hello', name: (ShiinAuth.user && ShiinAuth.user.nick ? ShiinAuth.user.nick + ' (celular)' : 'Celular'), pass: pass || undefined, client: 'android' }));
+  conn.on('open', () => conn.send({ t: 'hello', v: 2, name: (ShiinAuth.user && ShiinAuth.user.nick ? ShiinAuth.user.nick + ' (celular)' : 'Celular'), pass: pass || undefined, client: 'android' }));
   conn.on('data', d => onData(d, giveUp));
   conn.on('close', () => sess && sess.conn === conn && endSession(true, 'Conexão encerrada.'));
   conn.on('error', () => endSession(true, 'Falha na conexão.'));
@@ -139,6 +139,12 @@ function onData(d, giveUp) {
       savePc(sess.id, d.name, sess.pass);
       sess.pinger = setInterval(() => send({ t: 'ping', ts: performance.now() }), 2000);
       autoQuality();
+      try { // pede o vídeo no mesmo sentido da conexão que funcionou
+        const cv = document.createElement('canvas'); cv.width = 2; cv.height = 2; cv.getContext('2d').fillRect(0, 0, 2, 2);
+        const s1 = sess, call = peer.call(s1.conn.peer, cv.captureStream(1), { metadata: { screen: true } });
+        s1.call = call;
+        call.on('stream', st => { if (sess !== s1) return; const v = $('#video'); v.srcObject = st; try { call.peerConnection.getReceivers().forEach(r => { try { r.playoutDelayHint = 0; } catch {} try { r.jitterBufferTarget = 0; } catch {} }); } catch {} v.onloadedmetadata = () => { $('#wait').hidden = true; layout(); }; });
+      } catch {}
       { const s0 = sess; s0.watch = setTimeout(async () => { if (sess === s0 && !(await videoFlowing(s0))) startFallbackView(); }, 7000); }
       break;
     case 'rejected': clearTimeout(giveUp); endSession(true, d.why || 'O PC recusou o acesso.'); break;

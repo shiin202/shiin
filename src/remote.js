@@ -46,10 +46,16 @@ async function startPeer() {
   });
   peer.on('connection', onIncoming);
   peer.on('call', call => {
+    if (host && call.peer === host.conn.peer && call.metadata && call.metadata.screen && !host.call) {
+      call.answer(host.stream); host.call = call;
+      call.on('close', () => host && host.call === call && endHost());
+      const cur = host; setTimeout(() => { if (host === cur && cur.quality) setQuality(cur.quality.bitrate, cur.quality.scale, cur.quality.fps); }, 1500);
+      return;
+    }
     if (view && call.peer === view.conn.peer) {
       call.answer();
       view.call = call;
-      call.on('stream', s => { $('#vVideo').srcObject = s; });
+      call.on('stream', s => { $('#vVideo').srcObject = s; lowLatency(call); });
     } else call.close();
   });
 }
@@ -74,6 +80,7 @@ function onIncoming(conn) {
   conn.on('data', d => {
     if (!d || typeof d !== 'object') return;
     if (d.t === 'hello') {
+      conn.shiinV = +d.v || 1;
       if (host || pendingHost || $('#reqModal').hidden === false) { conn.send({ t: 'busy' }); return setTimeout(() => conn.close(), 500); }
       pendingHost = conn;
       const name = String(d.name || 'Alguém').slice(0, 40);
@@ -116,9 +123,10 @@ async function acceptHost(conn, name, unattended) {
     if (pendingHost !== conn || !conn.open) { stream.getTracks().forEach(t => t.stop()); return; }
     pendingHost = null;
     stream.getVideoTracks()[0].contentHint = 'detail';
-    const call = peer.call(conn.peer, stream);
-    host = { conn, name, stream, call };
-    call.on('close', () => host && endHost());
+    host = { conn, name, stream, call: null };
+    const startCall = () => { if (!host || host.conn !== conn || host.call) return; const c = peer.call(conn.peer, stream); host.call = c; c.on('close', () => host && host.call === c && endHost()); };
+    if ((conn.shiinV || 1) >= 2) setTimeout(startCall, 6000); // visualizador novo chama; se não chamar em 6 s, chama daqui
+    else startCall();
     // Reaplica a preferência recebida se o transmissor ainda estiver iniciando.
     host.quality = { bitrate: 25_000_000, scale: 1, fps: 60 }; // padrão: resolução real da tela, alta qualidade
     const current = host;
@@ -162,7 +170,7 @@ function setQuality(bitrate, scale, fps) {
   if (!host) return;
   host.quality = { bitrate, scale, fps };
   try { host.call.peerConnection.getSenders().forEach(s => { if (s.track && s.track.kind === 'video') { const p = s.getParameters(); p.encodings = p.encodings && p.encodings.length ? p.encodings : [{}];
-    p.encodings[0].maxBitrate = Math.min(40e6, Math.max(3e5, +bitrate || 25e6)); p.encodings[0].scaleResolutionDownBy = Math.min(4, Math.max(1, +scale || 1)); p.encodings[0].maxFramerate = Math.min(60, Math.max(10, +fps || 60)); p.encodings[0].priority = 'high'; p.encodings[0].networkPriority = 'high'; p.degradationPreference = 'maintain-resolution'; s.setParameters(p).catch(() => {}); } }); } catch {}
+    p.encodings[0].maxBitrate = Math.min(40e6, Math.max(3e5, +bitrate || 25e6)); p.encodings[0].scaleResolutionDownBy = Math.min(4, Math.max(1, +scale || 1)); p.encodings[0].maxFramerate = Math.min(60, Math.max(10, +fps || 60)); p.encodings[0].priority = 'high'; p.encodings[0].networkPriority = 'high'; p.degradationPreference = 'balanced'; s.setParameters(p).catch(() => {}); } }); } catch {}
 }
 async function remoteTweak(id, mode) {
   const h = host; if (!h) return;
@@ -180,13 +188,13 @@ async function startFallback() {
   const h = host, v = document.createElement('video'), c = document.createElement('canvas'), ctx = c.getContext('2d');
   v.muted = true; v.srcObject = h.stream;
   try { await v.play(); } catch {}
-  h.fb = { inFlight: 0, sentAt: 0, rtt: 100, q: 0.62, scale: 0.85, stop: false };
+  h.fb = { inFlight: 0, sentAt: 0, rtt: 100, q: 0.55, scale: 0.7, stop: false };
   log('🛰️ Modo compatível ligado: a tela vai por outro caminho porque a rede bloqueou o vídeo direto.');
   while (host === h && !h.fb.stop) {
     const fb = h.fb, out = h.fconn && h.fconn.open ? h.fconn : h.conn, ch = out.dataChannel;
     if (!h.conn.open) break;
-    if (fb.inFlight >= 2 && performance.now() - fb.sentAt < 1500) { await new Promise(r => setTimeout(r, 5)); continue; }
-    if (fb.inFlight >= 2) fb.inFlight = 0;
+    if (fb.inFlight >= 3 && performance.now() - fb.sentAt < 1500) { await new Promise(r => setTimeout(r, 5)); continue; }
+    if (fb.inFlight >= 3) fb.inFlight = 0;
     if (ch && ch.bufferedAmount > 600 * 1024) { await new Promise(r => setTimeout(r, 10)); continue; }
     // ajusta qualidade conforme a velocidade da rede
     if (fb.rtt > 300) { fb.scale = Math.max(0.45, fb.scale - 0.08); fb.q = Math.max(0.4, fb.q - 0.04); }
@@ -240,9 +248,9 @@ function connect() {
   view = { conn, id, control: true };
   const giveUp = setTimeout(() => { if (view && !view.accepted) { closeView(); $('#connMsg').textContent = conn.open ? 'O outro PC não respondeu (ninguém aceitou).' : 'Não deu para alcançar o outro PC: a internet de um dos lados bloqueou a conexão.'; } }, 40000);
   setTimeout(() => { if (view && view.conn === conn && !conn.open) $('#connMsg').textContent = 'Ainda tentando alcançar o outro PC… (a rede pode estar bloqueando)'; }, 12000);
-  conn.on('open', () => { $('#connMsg').textContent = 'Conectado! Aguardando o outro PC aceitar…'; }); conn.on('open', () => conn.send({ t: 'hello', name: (ShiinAuth.user && ShiinAuth.user.nick) || window.myHost || 'PC', pass: $('#remotePass').value || undefined, client: 'pc' }));
+  conn.on('open', () => { $('#connMsg').textContent = 'Conectado! Aguardando o outro PC aceitar…'; }); conn.on('open', () => conn.send({ t: 'hello', v: 2, name: (ShiinAuth.user && ShiinAuth.user.nick) || window.myHost || 'PC', pass: $('#remotePass').value || undefined, client: 'pc' }));
   conn.on('data', d => {
-    if (d.t === 'accepted') { clearTimeout(giveUp); view.accepted = true; view.control = d.control; openViewer(d.name); localStorage.shiinRecent = JSON.stringify([id, ...recent().filter(x => x !== id)].slice(0, 5)); drawRecent(); }
+    if (d.t === 'accepted') { clearTimeout(giveUp); view.accepted = true; view.control = d.control; openViewer(d.name); requestScreen(view); localStorage.shiinRecent = JSON.stringify([id, ...recent().filter(x => x !== id)].slice(0, 5)); drawRecent(); }
     else if (d.t === 'rejected') { clearTimeout(giveUp); toast(d.why || 'O outro PC recusou o acesso.', 'err'); $('#connMsg').textContent = d.why || 'Acesso recusado.'; closeView(true); }
     else if (d.t === 'tweaks' || d.t === 'tlog' || d.t === 'tdone') { /* usado pelo app do celular */ }
     else if (d.t === 'busy') { clearTimeout(giveUp); toast('Esse PC já está em outra sessão.', 'err'); closeView(true); }
@@ -265,6 +273,21 @@ function openViewer(name) {
   // se em 7 s nenhum quadro de vídeo chegar, liga o modo compatível
   v0.watch = setTimeout(async () => { if (view === v0 && !(await videoFlowing(v0))) startViewerFallback(); }, 7000);
   const vv = $('#vVideo'); vv.onplaying = () => { if (view === v0 && !v0.fb) $('#vWait').hidden = true; };
+}
+
+// Latência mínima: sem buffer de espera no vídeo recebido.
+function lowLatency(call) {
+  try { call.peerConnection.getReceivers().forEach(r => { try { r.playoutDelayHint = 0; } catch {} try { r.jitterBufferTarget = 0; } catch {} }); } catch {}
+}
+// Pede o vídeo no mesmo sentido da conexão que já funcionou (evita bloqueio de rede).
+function requestScreen(v) {
+  try {
+    const c = document.createElement('canvas'); c.width = 2; c.height = 2; c.getContext('2d').fillRect(0, 0, 2, 2);
+    const dummy = c.captureStream(1);
+    const call = peer.call(v.conn.peer, dummy, { metadata: { screen: true } });
+    v.call = call;
+    call.on('stream', s => { if (view === v) { $('#vVideo').srcObject = s; lowLatency(call); } });
+  } catch {}
 }
 
 async function videoFlowing(v) {
