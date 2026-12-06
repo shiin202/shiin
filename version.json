@@ -1,1 +1,5 @@
-{"version":"1.4.3","apk":"https://github.com/shiin202/shiin/raw/android/Shiin.apk"}
+{
+  "version": "1.4.3",
+  "filename": "Shiin-1.4.3.apk",
+  "apk": "https://raw.githubusercontent.com/shiin202/shiin/android/Shiin-1.4.3.apk"
+}
