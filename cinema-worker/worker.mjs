@@ -44,7 +44,8 @@ const documentRoot = env => `projects/${encodeURIComponent(env.FIREBASE_PROJECT)
 const firestoreRoot = 'https://firestore.googleapis.com/v1/';
 
 function fetchShort(url, opts = {}) {
-  return fetch(url, { ...opts, redirect: 'error', signal: AbortSignal.timeout(5500) });
+  // Keep credentials on the original origin. Callers reject every non-2xx response.
+  return fetch(url, { ...opts, redirect: 'manual', signal: AbortSignal.timeout(5500) });
 }
 
 async function validAccount(request, env) {

@@ -4,8 +4,8 @@ Dono: Shiin (GitHub `shiin202`, Firebase nick `shiinplay`). Fala português, que
 **Regra de ouro: só serviços grátis.** Nada que peça cartão (Cloudflare TURN e Metered 20 GB pediram cartão → descartados).
 
 ## Estado atual (06/12/2026)
-- **PC: 1.4.2** (Electron 33) — publicado na branch `updates` (auto-update). O instalador baixado do GitHub bate com o tamanho e o SHA-256 do manifesto.
-- **Celular: 1.3.5** (Android WebView, `versionCode` 122) — publicado na branch `android` via GitHub Actions. O APK usa o mesmo certificado da versão 1.3.3.
+- **PC: 1.4.3** (Electron 33) — publicado na branch `updates` (auto-update). O instalador baixado do GitHub bate com o tamanho e o SHA-256 do manifesto.
+- **Celular: 1.3.6** (Android WebView, `versionCode` 123) — publicado na branch `android` via GitHub Actions. O APK mantém o certificado das versões anteriores.
 - Links para amigos (sempre a versão mais nova):
   - PC: https://github.com/shiin202/shiin/raw/updates/Shiin-Instalador.exe
   - Android: https://github.com/shiin202/shiin/raw/android/Shiin.apk
@@ -54,9 +54,10 @@ Suba `"version"` no `package.json` antes de compilar. Na branch `updates`, publi
 - A sessão remota fecha depois de mais de oito segundos sem mensagens. No Android, cinco segundos em segundo plano aciona a saída, com exceção do seletor de arquivos. Reconexão automática exige token e ID do par. O instalador preserva backups numerados, prepara a cópia antes de trocar pastas e grava `%TEMP%\shiin-install.log`.
 - As regras sociais do `firestore.rules` foram publicadas no Console do Firebase em 06/12/2026. A versão ativa foi conferida com o arquivo testado. `firebase.local.json` e `tests/` reproduzem os testes locais. Ainda falta verificar a atualização completa em Windows já instalado e testar chamadas e Cinema entre aparelhos reais.
 
-## Cinema com Discord em preparação
+## Cinema com Discord
 
 - A área Cinema tem entrada própria no Windows e Android. O dono anuncia um título e um horário por sala. Os avatares caminham até as poltronas, que podem ser trocadas desde que livres. Cada aparelho escolhe visão da sala, preencher tela ou tela cheia.
-- `cinema-worker/` contém o login Discord e a verificação dos canais de voz Sala 1 e Sala 2 no servidor FAMIiLIA SHIINPLAY. O Cinema muda para a sala da chamada e cada sala tem transmissão e chat independentes. `firestore.rules` exige confirmação recente emitida pelo verificador para a sala exata. Configure o bot e os secrets antes de ativar as regras em produção. Siga `cinema-worker/README.md`.
+- `cinema-worker/` contém o login Discord e a verificação dos canais de voz Sala 1 e Sala 2 no servidor FAMIiLIA SHIINPLAY. O Cinema muda para a sala da chamada e cada sala tem transmissão e chat independentes. As regras de produção exigem confirmação recente emitida pelo verificador para a sala exata. Para configurar outra instalação, siga `cinema-worker/README.md`.
 - Mantenha `cinema.js`, `cinema.css` e os arquivos sociais sincronizados entre `src` e `android/app/src/main/assets/www`. O modo Cinema recebe vídeo em ambos, com transmissão pelo Windows.
 - Apenas a conta do dono pode publicar a programação e controlar a exibição. No Windows pode escolher um vídeo local ou capturar tela/janela ao vivo. Os espectadores assistem no Shiin e o vídeo não é armazenado no Firestore.
+- Validação pendente entre aparelhos reais: atualização do Windows a partir da versão anterior, instalação sobre a versão anterior no Android, entrada e troca entre as chamadas, escolha de assentos e reprodução com áudio do Windows para o Android.
