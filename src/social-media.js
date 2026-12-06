@@ -524,9 +524,19 @@
     }
     for (const m of r.members) {
       if (!eligible(r, m) || !dialFrom(r, m) || r.links.has(m.id) || !safeId(m.peer)) continue;
-      const link = r.peer.call(m.peer, outbound(r), { metadata: { shiinSocial: 'room', id: r.id, uid: r.me } });
+      const link = r.peer.call(m.peer, outbound(r), { metadata: { shiinSocial: 'room', id: r.id, uid: r.me }, ...(r.kind === 'cinema' ? { sdpTransform: hiFiAudio } : {}) });
       if (link) wireRoom(r, m.id, link);
     }
+  }
+
+  // Cinema: áudio Opus estéreo em alta qualidade (o padrão do WebRTC é mono ~32 kbps, ruim para filme).
+  function hiFiAudio(sdp) {
+    const pt = (sdp.match(/a=rtpmap:(\d+) opus\/48000\/2/i) || [])[1];
+    if (!pt) return sdp;
+    return sdp.replace(new RegExp('a=fmtp:' + pt + ' ([^\\r\\n]*)'), (line, params) => {
+      const extra = ['stereo=1', 'sprop-stereo=1', 'maxaveragebitrate=192000', 'cbr=0'].filter(x => !params.includes(x.split('=')[0] + '='));
+      return extra.length ? line + ';' + extra.join(';') : line;
+    });
   }
 
   function incomingRoom(link, metadata) {
@@ -534,13 +544,18 @@
     if (!r || metadata.id !== r.id || r.links.has(metadata.uid)) return link.close();
     const m = r.members.find(m => m.id === metadata.uid && m.peer === link.peer);
     if (!m || !eligible(r, m) || dialFrom(r, m)) return link.close();
-    link.answer(outbound(r));
+    link.answer(outbound(r), r.kind === 'cinema' ? { sdpTransform: hiFiAudio } : undefined);
     wireRoom(r, m.id, link);
   }
 
   function wireRoom(r, id, link) {
     r.links.set(id, link);
-    link.on('stream', s => { if (room === r && (r.kind !== 'cinema' || id === r.data.owner)) addVideo(id, s); });
+    link.on('stream', s => {
+      if (room !== r || (r.kind === 'cinema' && id !== r.data.owner)) return;
+      // Cinema: um pequeno "colchão" (~250 ms) evita travadinhas no filme; atraso não importa como no controle remoto.
+      if (r.kind === 'cinema') try { link.peerConnection.getReceivers().forEach(x => { if ('jitterBufferTarget' in x) x.jitterBufferTarget = 250; }); } catch {}
+      addVideo(id, s);
+    });
     const clear = () => {
       clearInterval(timer);
       if (r.links.get(id) !== link) return;
@@ -561,10 +576,20 @@
       stats.forEach(s => { if (s.type === 'transport' && s.selectedCandidatePairId) selected = stats.get(s.selectedCandidatePairId); });
       const relay = selected && [selected.localCandidateId, selected.remoteCandidateId].some(id => stats.get(id)?.candidateType === 'relay');
       const group = r.data.members.length > 3;
+      // Cinema: quem transmite manda uma cópia para cada pessoa; divide ~24 Mbps de upload entre elas (1 pessoa = 8 Mbps).
+      const viewers = Math.max(1, r.data.members.length - 1);
+      const film = relay ? 2000000 : Math.round(Math.min(8000000, Math.max(3000000, 24000000 / viewers)));
+      if (r.kind === 'cinema') for (const sender of conn.getSenders().filter(x => x.track?.kind === 'audio')) {
+        const p = sender.getParameters();
+        if (!p.encodings?.length) continue;
+        p.encodings[0].maxBitrate = 192000;
+        await sender.setParameters(p);
+      }
       for (const sender of conn.getSenders().filter(x => x.track?.kind === 'video')) {
         const p = sender.getParameters();
         if (!p.encodings?.length) continue;
-        p.encodings[0].maxBitrate = r.kind === 'cinema' ? (relay ? 2000000 : 5500000) : (group || relay ? 500000 : 1800000);
+        if (r.kind === 'cinema') p.degradationPreference = 'maintain-framerate'; // filme: fluido acima de tudo
+        p.encodings[0].maxBitrate = r.kind === 'cinema' ? film : (group || relay ? 500000 : 1800000);
         p.encodings[0].maxFramerate = r.kind === 'cinema' || !group ? 30 : 15;
         p.encodings[0].scaleResolutionDownBy = group && r.kind === 'meeting' ? 2 : 1;
         await sender.setParameters(p);
@@ -603,6 +628,10 @@
     if (room !== r || r.sourceRequest !== request || (r.kind === 'cinema' && !canPresent(r))) return stop(stream);
     disposeFilm(r);
     r.screen = stream;
+    try { // dica para o codificador: filme = movimento fluido; reunião = texto nítido; som = música
+      stream.getVideoTracks()[0].contentHint = r.kind === 'cinema' ? 'motion' : 'detail';
+      stream.getAudioTracks().forEach(t => { t.contentHint = 'music'; });
+    } catch {}
     stream.getVideoTracks()[0].onended = () => {
       if (room !== r || r.screen !== stream) return;
       stop(stream); r.screen = null; applyMedia(r); renderStatus();

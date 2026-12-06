@@ -70,3 +70,4 @@ Suba `"version"` no `package.json` antes de compilar. Na branch `updates`, publi
 - PC: se o **mesmo aparelho** (mesmo `conn.peer`) conectar de novo, a sessão/pedido velho é trocado pelo novo em vez de responder `busy`.
 - Testes `social-ui` e `social-rules` precisam de `jsdom` e `@firebase/rules-unit-testing` (+ emulador) instalados para rodar.
 - PC 1.4.7 / Android 1.4.0: o último movimento do mouse/dedo sempre é enviado (antes era descartado pelo limitador e o cursor parava antes do lugar).
+- PC 1.4.8 / Android 1.4.1 (Cinema): áudio Opus estéreo 192 kbps (sdpTransform `hiFiAudio`), vídeo até 8 Mbps dividido pelo nº de pessoas (24 Mbps total, mín. 3), `maintain-framerate`, contentHint motion/music, jitterBufferTarget 250 ms em quem assiste.
