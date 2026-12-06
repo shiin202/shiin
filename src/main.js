@@ -349,3 +349,10 @@ ipcMain.handle('autostart:set', async (_, on) => {
   return { ok, msg: ok ? '' : r.out.slice(0, 200) };
 });
 ipcMain.on('app:show', () => showWin());
+// Pedido de acesso: traz o Shiin para frente (mesmo escondido na bandeja), pisca e notifica.
+ipcMain.on('remote:request', (_, name) => {
+  showWin();
+  try { win && win.setAlwaysOnTop(true, 'screen-saver'); setTimeout(() => { try { win && win.setAlwaysOnTop(false); } catch {} }, 30000); } catch {}
+  try { win && win.flashFrame(true); } catch {}
+  try { const n = new Notification({ title: 'Shiin — pedido de acesso', body: `${name} quer acessar seu PC. Abra o Shiin para aceitar.`, urgency: 'critical' }); n.on('click', showWin); n.show(); } catch {}
+});

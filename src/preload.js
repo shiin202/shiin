@@ -33,5 +33,6 @@ contextBridge.exposeInMainWorld('shiin', {
   unattCheck: pass => ipcRenderer.invoke('unatt:check', pass),
   autostartSet: on => ipcRenderer.invoke('autostart:set', on),
   showApp: () => ipcRenderer.send('app:show'),
+  remoteRequest: name => ipcRenderer.send('remote:request', name),
   copy: t => ipcRenderer.invoke('clip:write', t)
 });

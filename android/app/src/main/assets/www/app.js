@@ -165,7 +165,7 @@ function openSession() {
 function endSession(silent, msg) {
   if (!sess) return;
   const s = sess; sess = null;
-  clearInterval(s.pinger); clearTimeout(s.watch); $('#fbCanvas').hidden = true; $('#video').hidden = false;
+  clearInterval(s.pinger); clearTimeout(s.watch); try { s.fconn && s.fconn.close(); } catch {} $('#fbCanvas').hidden = true; $('#video').hidden = false;
   if (s.waitT) { clearTimeout(s.waitT.timer); s.waitT.resolve(false); s.waitT = null; }
   s.downs.forEach(k => { try { s.conn.send({ t: 'k', vk: k, e: 0, up: true }); } catch {} });
   if (!silent) try { s.conn.send({ t: 'bye' }); } catch {}
@@ -189,13 +189,22 @@ async function videoFlowing(x) {
 function startFallbackView() {
   if (!sess || sess.fb) return;
   sess.fb = true; $('#wait').hidden = true; $('#video').hidden = true; $('#fbCanvas').hidden = false;
-  send({ t: 'fallback' }); toast('Rede bloqueou o vídeo direto: usando o modo compatível.', 'ok');
+  const s0 = sess;
+  try {
+    const fc = peer.connect(s0.conn.peer, { reliable: true, metadata: { frames: true } });
+    s0.fconn = fc;
+    fc.on('data', d => { if (d && d.t === 'jf' && sess === s0) showJpegFrame(d); });
+    fc.on('open', () => send({ t: 'fallback' }));
+    setTimeout(() => { if (sess === s0 && !fc.open) send({ t: 'fallback' }); }, 4000);
+  } catch { send({ t: 'fallback' }); }
+  toast('Rede bloqueou o vídeo direto: usando o modo compatível.', 'ok');
 }
 let fbDrawing = false;
 async function showJpegFrame(d) {
   if (!sess) return;
   if (!sess.fb) startFallbackView();
-  if (fbDrawing) { send({ t: 'jack' }); return; }
+  const ack = () => { try { const c = sess.fconn && sess.fconn.open ? sess.fconn : sess.conn; c.send({ t: 'jack', ts: d.ts }); } catch {} };
+  if (fbDrawing) { ack(); return; }
   fbDrawing = true;
   try {
     const bmp = await createImageBitmap(new Blob([d.d], { type: 'image/jpeg' }));
@@ -204,7 +213,7 @@ async function showJpegFrame(d) {
     c.getContext('2d').drawImage(bmp, 0, 0); bmp.close && bmp.close();
     if (resized) layout();
   } catch {}
-  fbDrawing = false; send({ t: 'jack' });
+  fbDrawing = false; if (sess) ack();
 }
 
 function layout() {

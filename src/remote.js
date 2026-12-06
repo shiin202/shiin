@@ -59,6 +59,18 @@ $('#copyId').onclick = () => { shiin.copy(myId); toast('ID copiado!', 'ok'); };
 
 // ═════════ LADO DE QUEM É ACESSADO (host) ═════════
 function onIncoming(conn) {
+  // canal só de imagens (modo compatível): aceito apenas de quem já está na sessão
+  if (conn.metadata && conn.metadata.frames) {
+    conn.on('open', () => { if (host && host.conn.peer === conn.peer) { host.fconn = conn; } else conn.close(); });
+    conn.on('data', d => { if (d && d.t === 'jack' && host && host.fconn === conn && host.fb) { host.fb.inFlight = Math.max(0, host.fb.inFlight - 1); host.fb.rtt = performance.now() - (d.ts || host.fb.sentAt); } });
+    conn.on('close', () => { if (host && host.fconn === conn) host.fconn = null; });
+    return;
+  }
+  const who = fmtId(String(conn.peer).replace(PREFIX, ''));
+  log(`📡 Pedido de conexão chegando de ${who}…`);
+  toast(`📡 Alguém está tentando conectar no seu PC…`);
+  const openTimer = setTimeout(() => { if (!conn.open) { log(`⚠️ A conexão de ${who} não completou: a internet de um dos lados bloqueou.`); toast('A conexão não completou: a rede bloqueou.', 'err'); } }, 15000);
+  conn.on('open', () => clearTimeout(openTimer));
   conn.on('data', d => {
     if (!d || typeof d !== 'object') return;
     if (d.t === 'hello') {
@@ -82,6 +94,7 @@ function onIncoming(conn) {
 function askPermission(conn, name) {
   $('#reqName').textContent = name; $('#reqId').textContent = fmtId(conn.peer.replace(PREFIX, ''));
   $('#reqModal').hidden = false; go('remoto');
+  try { shiin.remoteRequest(name); } catch {}
   const bar = $('#reqBar'); bar.style.transition = 'none'; bar.style.width = '100%';
   requestAnimationFrame(() => { bar.style.transition = 'width 30s linear'; bar.style.width = '0%'; });
   try { new Audio('data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAABErAAABAAgAZGF0YQAAAAA=').play(); } catch {}
@@ -138,7 +151,7 @@ function hostData(d) {
     case 'q': setQuality(d.bitrate, d.scale, d.fps); break;
     case 'tweak': if ($('#allowCtl').checked && typeof runTweak === 'function') remoteTweak(d.id, d.mode); break;
     case 'fallback': startFallback(); break;
-    case 'jack': if (host && host.fb) { host.fb.waiting = false; host.fb.rtt = performance.now() - host.fb.sentAt; } break;
+    case 'jack': if (host && host.fb) { host.fb.inFlight = Math.max(0, host.fb.inFlight - 1); host.fb.rtt = performance.now() - (d.ts || host.fb.sentAt); } break;
     case 'ping': host.conn.send({ t: 'pong', ts: d.ts }); break;
     case 'bye': endHost('A sessão foi encerrada.'); break;
     default: fileData(d);
@@ -167,26 +180,27 @@ async function startFallback() {
   const h = host, v = document.createElement('video'), c = document.createElement('canvas'), ctx = c.getContext('2d');
   v.muted = true; v.srcObject = h.stream;
   try { await v.play(); } catch {}
-  h.fb = { waiting: false, sentAt: 0, rtt: 100, q: 0.72, scale: 1, stop: false };
+  h.fb = { inFlight: 0, sentAt: 0, rtt: 100, q: 0.62, scale: 0.85, stop: false };
   log('🛰️ Modo compatível ligado: a tela vai por outro caminho porque a rede bloqueou o vídeo direto.');
   while (host === h && !h.fb.stop) {
-    const fb = h.fb, ch = h.conn.dataChannel;
+    const fb = h.fb, out = h.fconn && h.fconn.open ? h.fconn : h.conn, ch = out.dataChannel;
     if (!h.conn.open) break;
-    if (fb.waiting && performance.now() - fb.sentAt < 1500) { await new Promise(r => setTimeout(r, 8)); continue; }
-    if (ch && ch.bufferedAmount > 1.5 * 1024 * 1024) { await new Promise(r => setTimeout(r, 20)); continue; }
+    if (fb.inFlight >= 2 && performance.now() - fb.sentAt < 1500) { await new Promise(r => setTimeout(r, 5)); continue; }
+    if (fb.inFlight >= 2) fb.inFlight = 0;
+    if (ch && ch.bufferedAmount > 600 * 1024) { await new Promise(r => setTimeout(r, 10)); continue; }
     // ajusta qualidade conforme a velocidade da rede
-    if (fb.rtt > 400) { fb.scale = Math.max(0.5, fb.scale - 0.1); fb.q = Math.max(0.45, fb.q - 0.05); }
-    else if (fb.rtt < 120) { fb.scale = Math.min(1, fb.scale + 0.05); fb.q = Math.min(0.85, fb.q + 0.02); }
+    if (fb.rtt > 300) { fb.scale = Math.max(0.45, fb.scale - 0.08); fb.q = Math.max(0.4, fb.q - 0.04); }
+    else if (fb.rtt < 110) { fb.scale = Math.min(1, fb.scale + 0.03); fb.q = Math.min(0.8, fb.q + 0.02); }
     const vw = v.videoWidth, vh = v.videoHeight;
     if (!vw) { await new Promise(r => setTimeout(r, 100)); continue; }
-    const max = Math.min(1, 2560 / vw) * fb.scale;
+    const max = Math.min(1, 1920 / vw) * fb.scale;
     c.width = Math.round(vw * max); c.height = Math.round(vh * max);
     ctx.drawImage(v, 0, 0, c.width, c.height);
     const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', fb.q));
     if (!blob || host !== h) break;
     const buf = await blob.arrayBuffer();
-    fb.waiting = true; fb.sentAt = performance.now();
-    try { h.conn.send({ t: 'jf', d: buf, w: c.width, h: c.height }); } catch { break; }
+    fb.inFlight++; fb.sentAt = performance.now();
+    try { out.send({ t: 'jf', d: buf, w: c.width, h: c.height, ts: fb.sentAt }); } catch { break; }
   }
   try { v.srcObject = null; } catch {}
 }
@@ -195,6 +209,7 @@ function endHost(msg) {
   if (!host) return;
   const h = host; host = null;
   if (h.fb) h.fb.stop = true;
+  try { h.fconn && h.fconn.close(); } catch {}
   try { h.conn.send({ t: 'bye' }); } catch {}
   setTimeout(() => { try { h.conn.close(); } catch {} }, 300);
   try { h.call.close(); } catch {}
@@ -223,8 +238,9 @@ function connect() {
   $('#connectBtn').disabled = true; $('#connMsg').textContent = 'Chamando… aguardando o outro PC aceitar.';
   const conn = peer.connect(PREFIX + id, { reliable: true });
   view = { conn, id, control: true };
-  const giveUp = setTimeout(() => { if (view && !view.accepted) { closeView(); $('#connMsg').textContent = 'Sem resposta.'; } }, 40000);
-  conn.on('open', () => conn.send({ t: 'hello', name: (ShiinAuth.user && ShiinAuth.user.nick) || window.myHost || 'PC', pass: $('#remotePass').value || undefined, client: 'pc' }));
+  const giveUp = setTimeout(() => { if (view && !view.accepted) { closeView(); $('#connMsg').textContent = conn.open ? 'O outro PC não respondeu (ninguém aceitou).' : 'Não deu para alcançar o outro PC: a internet de um dos lados bloqueou a conexão.'; } }, 40000);
+  setTimeout(() => { if (view && view.conn === conn && !conn.open) $('#connMsg').textContent = 'Ainda tentando alcançar o outro PC… (a rede pode estar bloqueando)'; }, 12000);
+  conn.on('open', () => { $('#connMsg').textContent = 'Conectado! Aguardando o outro PC aceitar…'; }); conn.on('open', () => conn.send({ t: 'hello', name: (ShiinAuth.user && ShiinAuth.user.nick) || window.myHost || 'PC', pass: $('#remotePass').value || undefined, client: 'pc' }));
   conn.on('data', d => {
     if (d.t === 'accepted') { clearTimeout(giveUp); view.accepted = true; view.control = d.control; openViewer(d.name); localStorage.shiinRecent = JSON.stringify([id, ...recent().filter(x => x !== id)].slice(0, 5)); drawRecent(); }
     else if (d.t === 'rejected') { clearTimeout(giveUp); toast(d.why || 'O outro PC recusou o acesso.', 'err'); $('#connMsg').textContent = d.why || 'Acesso recusado.'; closeView(true); }
@@ -263,14 +279,22 @@ function startViewerFallback() {
   if (!view || view.fb) return;
   view.fb = true;
   $('#vWait').hidden = true; $('#vCanvas').hidden = false;
-  view.conn.send({ t: 'fallback' });
+  const v0 = view;
+  try {
+    const fc = peer.connect(v0.conn.peer, { reliable: true, metadata: { frames: true } });
+    v0.fconn = fc;
+    fc.on('data', d => { if (d && d.t === 'jf' && view === v0) showJpegFrame(d); });
+    fc.on('open', () => v0.conn.send({ t: 'fallback' }));
+    setTimeout(() => { if (view === v0 && !fc.open) v0.conn.send({ t: 'fallback' }); }, 4000); // se o canal extra falhar, usa o principal
+  } catch { v0.conn.send({ t: 'fallback' }); }
   toast('Rede bloqueou o vídeo direto: usando o modo compatível.', 'ok');
 }
 let drawing = false;
 async function showJpegFrame(d) {
   if (!view) return;
   if (!view.fb) startViewerFallback();
-  if (drawing) { view.conn.send({ t: 'jack' }); return; }
+  const ack = () => { try { const c = view.fconn && view.fconn.open ? view.fconn : view.conn; c.send({ t: 'jack', ts: d.ts }); } catch {} };
+  if (drawing) { ack(); return; }
   drawing = true;
   try {
     const bmp = await createImageBitmap(new Blob([d.d], { type: 'image/jpeg' }));
@@ -278,14 +302,14 @@ async function showJpegFrame(d) {
     c.getContext('2d').drawImage(bmp, 0, 0); bmp.close && bmp.close();
   } catch {}
   drawing = false;
-  try { view && view.conn.send({ t: 'jack' }); } catch {}
+  if (view) ack();
 }
 
 function closeView(silent) {
   if (!view) return;
   releaseAll();
   const v = view; view = null;
-  clearInterval(v.pinger); clearTimeout(v.watch);
+  clearInterval(v.pinger); clearTimeout(v.watch); try { v.fconn && v.fconn.close(); } catch {}
   $('#vCanvas').hidden = true;
   if (!silent) try { v.conn.send({ t: 'bye' }); } catch {}
   setTimeout(() => { try { v.conn.close(); } catch {} try { v.call && v.call.close(); } catch {} }, 300);
