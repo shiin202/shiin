@@ -45,6 +45,12 @@ service cloud.firestore {
       allow delete: if isAdmin() || (signedIn() && request.auth.uid == uid);
     }
 
+    // Configuração (pontes TURN): só contas ativas leem; só o dono altera.
+    match /config/{doc} {
+      allow read: if isActive();
+      allow write: if isAdmin();
+    }
+
     // "Ligar de volta": quem não alcança o outro PC pede para ele ligar.
     match /rings/{rid} {
       allow create: if isActive() && request.resource.data.fromUid == request.auth.uid;

@@ -23,7 +23,14 @@ async function loadIce() {
   // online (turn.json no GitHub) sem precisar de atualização.
   const base = ICE.iceServers.slice(), extra = [];
   const get = async (url, ms) => { try { const c = new AbortController(); setTimeout(() => c.abort(), ms); const r = await fetch(url, { signal: c.signal, cache: 'no-store' }); return r.ok ? await r.json() : null; } catch { return null; } };
-  let cfg = await get('https://raw.githubusercontent.com/shiin202/shiin/updates/turn.json?t=' + Date.now(), 4000);
+  let cfg = null;
+  try { // lista guardada no Firebase: só contas liberadas conseguem ler
+    if (window.firebase && firebase.apps.length && ShiinAuth.user) {
+      const snap = await Promise.race([firebase.firestore().doc('config/turn').get(), new Promise((_, j) => setTimeout(() => j(), 5000))]);
+      if (snap && snap.exists && snap.data().json) cfg = JSON.parse(snap.data().json);
+    }
+  } catch {}
+  if (!cfg) cfg = await get('https://raw.githubusercontent.com/shiin202/shiin/updates/turn.json?t=' + Date.now(), 4000);
   if (!cfg) cfg = { urls: window.SHIIN_TURN_URLS || (window.SHIIN_TURN_URL ? [window.SHIIN_TURN_URL] : []), servers: window.SHIIN_TURN_STATIC || [] };
   const lists = await Promise.all((cfg.urls || []).map(u => get(u, 5000)));
   lists.forEach(l => { const arr = Array.isArray(l) ? l : (l && l.iceServers) || []; arr.forEach(s => s && s.urls && extra.push(s)); });
