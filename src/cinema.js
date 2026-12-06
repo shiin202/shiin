@@ -47,9 +47,9 @@
   }
 
   const explain = {
-    login: 'Entre com seu Discord para iniciar.',
-    pending: 'No Discord, use /shiin-cinema e cole o código no campo codigo. Depois volte ao Shiin.',
-    voice: 'Entre na chamada Sala 1 ou Sala 2 do Discord. O Shiin vai identificar a sala.',
+    login: 'Vincule seu Discord para o Shiin reconhecer você na chamada.',
+    pending: 'No canal #cinema-conversas, use /shiin-cinema e cole o código no campo codigo. Depois volte ao Shiin.',
+    voice: 'Discord vinculado. Entre na chamada Sala 1 ou Sala 2 para ocupar uma poltrona.',
     ok: 'Abrindo '
   };
 
@@ -162,12 +162,13 @@
     });
   }
 
-  function showStage(parent, video, r, present, onSeat) {
+  function showStage(parent, video, r, present, onSeat, controls) {
     if (!stage || stage.room !== r || !stage.shell.isConnected) {
       clearStage();
       stage = buildStage(video);
       stage.room = r;
-      parent.prepend(stage.shell);
+      if (controls?.parentElement === parent) controls.after(stage.shell);
+      else parent.prepend(stage.shell);
       if (r.id) {
         const current = stage;
         current.program(r.feature, r.id);
@@ -239,12 +240,19 @@
   }
 
   function lobby(target, enter, manualOnly, prepare) {
-    programme(target, prepare);
-    const preview = buildStage(null, true);
-    const status = el('p', endpoint() ? 'Entre na chamada Sala 1 ou Sala 2 do Discord para abrir o cinema correspondente.' : 'O canal do Discord ainda precisa ser configurado pelo dono.', 'cinema-status');
+    const connection = el('section', null, 'cinema-connection');
+    const heading = el('h3', 'Conectar ao Cinema');
+    const status = el('p', endpoint() ? explain[discordSession ? discordSession.code ? 'pending' : 'voice' : 'login'] : 'O canal do Discord ainda precisa ser configurado pelo dono.', 'cinema-status');
     status.setAttribute('role', 'status');
-    target.append(status);
-    if (!endpoint()) { target.append(preview.shell); return; }
+    connection.append(heading, status);
+    target.append(connection);
+    const showProgramme = () => {
+      programme(target, prepare);
+      const preview = el('details', null, 'cinema-preview');
+      preview.append(el('summary', 'Prévia das poltronas'), buildStage(null, true).shell);
+      target.append(preview);
+    };
+    if (!endpoint()) { showProgramme(); return; }
     const code = el('output', '', 'cinema-link-code');
     const linkTools = row(code, button('Copiar código', async () => {
       const value = discordSession?.code;
@@ -256,10 +264,14 @@
     linkTools.classList.add('cinema-link-tools');
     linkTools.hidden = !discordSession?.code;
     code.textContent = discordSession?.code || '';
-    const auth = button('Entrar com Discord', async () => {
+    let checking = false, active = true;
+    const auth = button(discordSession ? discordSession.code ? 'Gerar outro código' : 'Trocar conta Discord' : 'Entrar com Discord', async () => {
       const user = firebase.auth().currentUser;
       if (!user) throw Error('Entre na sua conta do Shiin.');
-      const value = await api('start-link', {}, await user.getIdToken());
+      status.textContent = 'Gerando código do Discord…';
+      let value;
+      try { value = await api('start-link', {}, await user.getIdToken()); }
+      catch (error) { status.textContent = error.message; return; }
       if (user.uid !== ShiinAuth.user?.uid || !active || !target.isConnected) return;
       if (!/^[a-f0-9]{16}$/.test(value.code || '') || !/^[a-f0-9]{64}$/.test(value.flow || '') || !/^[a-f0-9]{64}$/.test(value.proof || '')) throw Error('O Cinema recebeu um código inválido.');
       discordSession = { uid: user.uid, flow: value.flow, proof: value.proof, code: value.code };
@@ -271,13 +283,13 @@
       linkTools.hidden = false;
       await openDiscord('link');
     }, 'primary');
-    let checking = false, active = true;
     const join = async () => {
       if (checking || !active || !target.isConnected) return;
       checking = true;
+      const previous = discordSession;
       try {
         const state = await checkDiscord();
-        if (!active || !target.isConnected) return;
+        if (!active || !target.isConnected || (discordSession && previous !== discordSession)) return;
         if (state.status !== 'pending') {
           if (discordSession) discordSession.code = '';
           code.textContent = '';
@@ -286,15 +298,20 @@
         }
         status.textContent = state.status === 'ok' ? explain.ok + roomNames[state.room] + '…' : explain[state.status];
         if (state.status === 'ok') await enter('cinema', state.room);
+        if (state.status === 'login') confirm.disabled = true;
+      } catch (error) {
+        if (active && target.isConnected) status.textContent = error.code === 'permission-denied'
+          ? 'O Shiin reconheceu sua chamada, mas a sala recusou a entrada. Verifique novamente.' : error.message;
       } finally { checking = false; }
     };
     const confirm = button('Verificar minha chamada', async () => { manualOnly = false; await join(); });
     confirm.disabled = !discordSession;
-    target.append(row(auth, confirm), linkTools, row(
+    connection.append(row(auth, confirm), linkTools, row(
       button('Abrir Sala 1 no Discord', () => openDiscord('sala1')),
-      button('Abrir Sala 2 no Discord', () => openDiscord('sala2'))), preview.shell);
+      button('Abrir Sala 2 no Discord', () => openDiscord('sala2'))));
+    showProgramme();
     const checkWhenVisible = () => {
-      if (!manualOnly && discordSession && !document.hidden) join().catch(e => { if (target.isConnected) status.textContent = e.message; });
+      if (!manualOnly && discordSession && !document.hidden) void join();
     };
     const timer = setInterval(checkWhenVisible, 6000);
     document.addEventListener('visibilitychange', checkWhenVisible);

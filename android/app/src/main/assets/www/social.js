@@ -71,6 +71,7 @@
     const p = panels.get(key);
     title.textContent = p.label;
     body.replaceChildren();
+    body.scrollTop = 0;
     nav.querySelectorAll('button').forEach(b => b.classList.toggle('primary', b.dataset.panel === key));
     const id = generation;
     Promise.resolve(p.render(body, id)).catch(e => { if (id === generation) notice(e.message); });

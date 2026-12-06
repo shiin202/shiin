@@ -4,8 +4,8 @@ Dono: Shiin (GitHub `shiin202`, Firebase nick `shiinplay`). Fala português, que
 **Regra de ouro: só serviços grátis.** Nada que peça cartão (Cloudflare TURN e Metered 20 GB pediram cartão → descartados).
 
 ## Estado atual (06/12/2026)
-- **PC: 1.4.4** (Electron 33) — atualização distribuída pela branch `updates`.
-- **Celular: 1.3.7** (Android WebView) — APK distribuído pela branch `android` via GitHub Actions.
+- **PC: 1.4.5** (Electron 33) — atualização distribuída pela branch `updates`.
+- **Celular: 1.3.8** (Android WebView) — APK distribuído pela branch `android` via GitHub Actions.
 - Links para amigos (sempre a versão mais nova):
   - PC: https://github.com/shiin202/shiin/raw/updates/Shiin-Instalador.exe
   - Android: https://github.com/shiin202/shiin/raw/android/Shiin.apk
@@ -61,4 +61,5 @@ Suba `"version"` no `package.json` antes de compilar. Na branch `updates`, publi
 - Mantenha `cinema.js`, `cinema.css` e os arquivos sociais sincronizados entre `src` e `android/app/src/main/assets/www`. O modo Cinema recebe vídeo em ambos, com transmissão pelo Windows.
 - Apenas a conta do dono pode publicar a programação e controlar a exibição. No Windows pode escolher um vídeo local ou capturar tela/janela ao vivo. Os espectadores assistem no Shiin e o vídeo não é armazenado no Firestore.
 - O botão Entrar com Discord abre o aplicativo instalado e usa um código temporário com o comando `/shiin-cinema`, registrado no servidor do dono. Os botões das duas salas também abrem o aplicativo Discord. O Windows guarda neste PC a fonte escolhida por sala. A chamada e o clique para iniciar a exibição são necessários para transmitir.
+- A entrada mostra o estado do vínculo antes da programação. A prévia das poltronas fica recolhida até ser aberta e, dentro da sala, os controles de transmissão aparecem acima da tela do Cinema. O seletor de tela permite cancelar e tentar de novo.
 - Validação pendente entre aparelhos reais: atualização do Windows a partir da versão anterior, instalação sobre a versão anterior no Android, entrada e troca entre as chamadas, escolha de assentos e reprodução com áudio do Windows para o Android.

@@ -66,13 +66,19 @@ for (const directory of ['src', 'android/app/src/main/assets/www']) {
       ? { flow: 'a'.repeat(64), proof: 'b'.repeat(64), code: 'c'.repeat(16) }
       : { status: 'ok', room: 'sala2' } });
     window.ShiinCinema.lobby(lobby, (kind, slot) => visits.push([kind, slot]));
+    const connection = lobby.firstElementChild;
+    assert.equal(connection.className, 'cinema-connection');
+    assert.match(connection.querySelector('[role="status"]').textContent, /Vincule seu Discord/);
+    assert.equal(lobby.querySelector('.cinema-preview').open, false);
     const action = text => [...lobby.querySelectorAll('button')].find(b => b.textContent === text);
     await action('Entrar com Discord').onclick();
+    assert.match(connection.querySelector('[role="status"]').textContent, /#cinema-conversas/);
     await action('Abrir Sala 2 no Discord').onclick();
     assert.deepEqual(opened, ['link', 'sala2']);
     assert.equal(browserOpened, false);
     await action('Verificar minha chamada').onclick();
     assert.deepEqual(visits, [['cinema', 'sala2']]);
+    assert.match(connection.querySelector('[role="status"]').textContent, /Abrindo Sala 2/);
     account.role = 'admin';
     window.shiin = { cinemaPlan: async (uid, slot, action) => {
       assert.equal(uid, account.uid);

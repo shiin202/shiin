@@ -7,6 +7,27 @@ const cinemaUrl = 'https://shiin-cinema.multichatpro.workers.dev/cinema/';
 const discordChannels = Object.freeze({ link: '1531714596900044829', sala1: '1531714597344645223', sala2: '1531714597344645224' });
 const extensions = ['mp4', 'webm', 'm4v', 'mov'];
 
+function configureDisplayCapture({ window, desktopCapturer, dialog, isAppFrame, log }) {
+  window.webContents.session.setDisplayMediaRequestHandler(async (request, callback) => {
+    if (!request.userGesture || !request.videoRequested || !isAppFrame(request.frame)) { callback(null); return; }
+    let source;
+    try {
+      const sources = (await desktopCapturer.getSources({ types: ['screen', 'window'], thumbnailSize: { width: 0, height: 0 } }))
+        .filter(item => item.name).slice(0, 18);
+      if (sources.length && isAppFrame(request.frame)) {
+        const { response } = await dialog.showMessageBox(window, {
+          type: 'question', title: 'Compartilhar no Shiin', message: 'Escolha o que transmitir',
+          detail: request.audioRequested ? 'O áudio inclui os sons do sistema, mesmo ao escolher uma janela.' : 'A imagem será exibida às pessoas da sala.',
+          buttons: ['Cancelar', ...sources.map(item => item.name.slice(0, 100))], cancelId: 0, defaultId: 0,
+          noLink: true
+        });
+        if (isAppFrame(request.frame) && response > 0) source = sources[response - 1];
+      }
+    } catch (error) { log('Falha na seleção de tela: ' + error.message); }
+    callback(source ? { video: source, ...(request.audioRequested && process.platform === 'win32' ? { audio: 'loopback' } : {}) } : null);
+  });
+}
+
 function setupCinemaDesktop({ ipcMain, protocol, net, shell, dialog, window, isAppFrame, dataDir }) {
   const sources = new Map();
   const sourceKeys = new Map();
@@ -87,4 +108,4 @@ function setupCinemaDesktop({ ipcMain, protocol, net, shell, dialog, window, isA
   });
 }
 
-module.exports = { setupCinemaDesktop };
+module.exports = { configureDisplayCapture, setupCinemaDesktop };

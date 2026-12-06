@@ -76,7 +76,7 @@
     if (room?.kind === 'cinema' && room.data && inPanel) {
       const live = room.members.filter(m => isFresh(m.seen) && D.ms(m.voiceAt) > Date.now() - 70000).map(m => m.id);
       const current = room;
-      Cinema.showStage(parent, media, current, new Set([current.me, ...live]), seat => sitCinema(current, seat));
+      Cinema.showStage(parent, media, current, new Set([current.me, ...live]), seat => sitCinema(current, seat), statusPanel);
     } else {
       if (media.parentElement !== parent) parent.prepend(media);
       Cinema.clearStage();
@@ -587,7 +587,13 @@
     if (!navigator.mediaDevices?.getDisplayMedia || !window.shiin) throw Error('Inicie o compartilhamento de tela no Shiin para Windows.');
     const request = {};
     r.sourceRequest = request;
-    const stream = await navigator.mediaDevices.getDisplayMedia({ video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 30 } }, audio: r.kind === 'cinema' });
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({ video: { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30, max: 30 } }, audio: r.kind === 'cinema' });
+    } catch (error) {
+      if (error.name === 'NotAllowedError' || error.name === 'AbortError') throw Error('A transmissão não foi iniciada. Clique em Transmitir minha tela e escolha uma tela ou janela.');
+      throw Error('O Windows não conseguiu capturar a fonte escolhida. Tente outra tela ou janela.');
+    }
     try {
       if (r.kind === 'cinema' && room === r && r.sourceRequest === request) {
         await claimCinema(r);
@@ -724,7 +730,8 @@
   function drawRoomControls(target, r) {
     if (!r.data) { target.append(el('p', 'Entrando na sala…')); return; }
     const owner = r.me === r.data.owner;
-    target.append(el('p', (r.kind === 'cinema' ? 'Cinema · ' + Cinema.roomNames[r.id] : 'Reunião') + ' · ' + r.data.members.length + '/6'));
+    const roomLabel = r.kind === 'cinema' ? 'Você está na ' + Cinema.roomNames[r.id] : 'Reunião';
+    target.append(el('p', roomLabel + ' · ' + r.data.members.length + '/6', r.kind === 'cinema' ? 'cinema-room-state' : null));
     if (r.kind === 'meeting') {
       const code = field('Código da sala', 32);
       code.value = r.id; code.readOnly = true; code.onfocus = () => code.select();
@@ -766,6 +773,9 @@
       if (window.shiin) tools.append(button(r.screen ? 'Parar compartilhamento' : 'Compartilhar tela', () => shareScreen(r)));
     }
     if (r.kind === 'cinema') {
+      const seat = r.data.seats?.[r.me];
+      if (seat) target.append(el('p', 'Sua poltrona · ' + seat));
+      else target.append(button('Ocupar uma poltrona livre', () => sitCinema(r)));
       if (!r.data.owner) target.append(el('p', 'Aguardando o dono iniciar a sessão.'));
       if (canPrepare()) {
         target.append(el('p', preparedText(r.plan)));
