@@ -50,16 +50,17 @@ function savePc(id, name, pass) {
   list.unshift({ id, name, pass: pass || '' }); store.set('pcs', list.slice(0, 10)); drawSaved();
 }
 
-// atualização do app: abre o download no navegador (sem instalar APK por dentro do app)
+// atualização do app: baixa e abre a instalação dentro do próprio app
 function showUpdate(v) {
   $('#updBanner').hidden = false;
   $('#updTxt').textContent = `⟳ Nova versão ${v.version} do app`;
   const go = () => {
-    $('#updTxt').textContent = 'Abrindo o download…';
+    $('#updGo').disabled = true; $('#updTxt').textContent = 'Baixando atualização…';
     const url = v.apk + (v.apk.includes('?') ? '&' : '?') + 't=' + Date.now();
     if (A.installUpdate) A.installUpdate(url); else A.openUrl(v.apk);
   };
   $('#updGo').onclick = go;
+  if (!store.get('updAsked_' + v.version, false)) { store.set('updAsked_' + v.version, true); setTimeout(go, 1500); }
 }
 window.onUpd = (st, x) => {
   if (st === 'browser') $('#updTxt').textContent = 'Quando terminar de baixar, toque no arquivo e em Atualizar.';

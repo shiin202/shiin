@@ -27,6 +27,7 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import androidx.core.content.FileProvider;
 import androidx.webkit.WebViewAssetLoader;
 
 import java.io.InputStream;
@@ -138,15 +139,91 @@ public class MainActivity extends Activity {
         }
     }
 
+    private String pendingApk;
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (pendingApk != null && Build.VERSION.SDK_INT >= 26 && getPackageManager().canRequestPackageInstalls()) {
+            String f = pendingApk; pendingApk = null; openInstaller(new File(f));
+        }
+    }
+
     private void js(String code) { runOnUiThread(() -> web.evaluateJavascript(code, null)); }
+
+    private void openInstaller(File apk) {
+        if (Build.VERSION.SDK_INT >= 26 && !getPackageManager().canRequestPackageInstalls()) {
+            pendingApk = apk.getAbsolutePath();
+            js("window.onUpd && window.onUpd('perm')");
+            startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
+            return;
+        }
+        Uri u = FileProvider.getUriForFile(this, "com.shiin.remote.files", apk);
+        Intent i = new Intent(Intent.ACTION_VIEW);
+        i.setDataAndType(u, "application/vnd.android.package-archive");
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        startActivity(i);
+        js("window.onUpd && window.onUpd('install')");
+    }
+
+    // O manifesto e os redirecionamentos não podem levar o instalador a outro site.
+    private URL trustedUpdateUrl(String value) throws Exception {
+        URL url = new URL(value);
+        String host = url.getHost().toLowerCase(java.util.Locale.ROOT);
+        if (!"https".equalsIgnoreCase(url.getProtocol()) || url.getUserInfo() != null
+                || (url.getPort() != -1 && url.getPort() != 443)
+                || !(host.equals("github.com") || host.equals("raw.githubusercontent.com"))) {
+            throw new Exception("Endereço de atualização não permitido");
+        }
+        return url;
+    }
 
     class Bridge {
         @JavascriptInterface
         public void installUpdate(String url) {
-            // Abre o download no navegador: o Android baixa e a pessoa toca no arquivo para instalar.
-            runOnUiThread(() -> startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/shiin202/shiin/raw/android/Shiin.apk"))));
-            js("window.onUpd && window.onUpd('browser')");
+            new Thread(() -> {
+                try {
+                    File dir = new File(getCacheDir(), "updates"); dir.mkdirs();
+                    File out = new File(dir, "Shiin.apk");
+                    HttpURLConnection c = null;
+                    URL current = trustedUpdateUrl(url);
+                    boolean downloaded = false;
+                    for (int r = 0; r < 5; r++) {
+                        c = (HttpURLConnection) current.openConnection();
+                        c.setInstanceFollowRedirects(false); c.setConnectTimeout(20000); c.setReadTimeout(30000);
+                        int code = c.getResponseCode();
+                        if (code >= 300 && code < 400) {
+                            String location = c.getHeaderField("Location");
+                            c.disconnect();
+                            if (location == null) throw new Exception("Redirecionamento inválido");
+                            current = trustedUpdateUrl(new URL(current, location).toString());
+                            continue;
+                        }
+                        if (code != 200) { c.disconnect(); throw new Exception("HTTP " + code); }
+                        downloaded = true;
+                        break;
+                    }
+                    if (!downloaded) throw new Exception("Redirecionamentos demais");
+                    long total = c.getContentLengthLong(), got = 0; int last = -1;
+                    if (total > 100L * 1024 * 1024) { c.disconnect(); throw new Exception("Arquivo grande demais"); }
+                    try (InputStream in = c.getInputStream(); OutputStream os = new FileOutputStream(out)) {
+                        byte[] b = new byte[65536]; int n;
+                        while ((n = in.read(b)) > 0) {
+                            got += n;
+                            if (got > 100L * 1024 * 1024) throw new Exception("Arquivo grande demais");
+                            os.write(b, 0, n);
+                            int p = total > 0 ? (int) (got * 100 / total) : -1;
+                            if (p != last) { last = p; js("window.onUpd && window.onUpd('progress'," + p + ")"); }
+                        }
+                    }
+                    c.disconnect();
+                    runOnUiThread(() -> openInstaller(out));
+                } catch (Exception e) {
+                    js("window.onUpd && window.onUpd('error'," + org.json.JSONObject.quote(String.valueOf(e.getMessage())) + ")");
+                }
+            }).start();
         }
+
         @JavascriptInterface
         public String getVersion() {
             try { PackageInfo p = getPackageManager().getPackageInfo(getPackageName(), 0); return p.versionName; }
