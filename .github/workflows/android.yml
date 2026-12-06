@@ -3,8 +3,12 @@ name: App Android (APK)
 on:
   push:
     branches: [main]
-    paths: ['android/**', '.github/workflows/android.yml']
+    paths: ['android/**']
   workflow_dispatch: {}
+
+concurrency:
+  group: shiin-android-publish
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -24,11 +28,17 @@ jobs:
         with:
           gradle-version: '8.7'
 
-      - name: Chave de assinatura (se configurada)
+      - name: Preparar chave de assinatura
         env:
           KS: ${{ secrets.SHIIN_KEYSTORE }}
+          SHIIN_KS_PASS: ${{ secrets.SHIIN_KS_PASS }}
         run: |
-          if [ -n "$KS" ]; then echo "$KS" | base64 -d > android/app/shiin.jks; echo "Usando chave do Shiin"; else echo "Sem chave: assinatura de teste"; fi
+          set -euo pipefail
+          if [[ -z "$KS" || -z "$SHIIN_KS_PASS" ]]; then
+            echo "Os secrets de assinatura do Shiin são obrigatórios para publicar o APK."
+            exit 1
+          fi
+          printf '%s' "$KS" | base64 -d > android/app/shiin.jks
 
       - name: Compilar APK
         env:
@@ -37,17 +47,31 @@ jobs:
 
       - name: Publicar na branch android
         run: |
+          set -euo pipefail
           V=$(grep -m1 versionName android/app/build.gradle | sed -E 's/.*"(.*)".*/\1/')
-          mkdir out
-          cp android/app/build/outputs/apk/release/app-release.apk out/Shiin.apk
-          printf '{"version":"%s","apk":"https://github.com/%s/raw/android/Shiin.apk"}\n' "$V" "$GITHUB_REPOSITORY" > out/version.json
-          cd out
-          git init -q -b android
-          git add -A
-          git -c user.name=github-actions -c user.email=actions@github.com commit -qm "Shiin Android $V"
-          git push -f "https://x-access-token:${{ github.token }}@github.com/${GITHUB_REPOSITORY}" android
+          [[ $V =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          APK="Shiin-${V}.apk"
+          git fetch --depth=1 origin refs/heads/android
+          git worktree add --detach out FETCH_HEAD
+          CURRENT=$(jq -r .version out/version.json)
+          if [[ "$CURRENT" != "$V" && $(printf '%s\n' "$CURRENT" "$V" | sort -V | tail -1) != "$V" ]]; then
+            echo "Uma versão mais nova já foi publicada."
+            exit 1
+          fi
+          if [[ ! -f "out/$APK" ]]; then
+            cp android/app/build/outputs/apk/release/app-release.apk "out/$APK"
+          fi
+          cp "out/$APK" out/Shiin.apk
+          jq -n --arg version "$V" --arg filename "$APK" --arg apk "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/android/$APK" \
+            '{version:$version, filename:$filename, apk:$apk}' > out/version.json
+          git -C out add -- "$APK" Shiin.apk version.json
+          if ! git -C out diff --cached --quiet; then
+            git -C out -c user.name=github-actions -c user.email=actions@github.com commit -qm "Shiin Android $V"
+            git -C out push origin HEAD:refs/heads/android
+          fi
+          echo "SHIIN_APK=$APK" >> "$GITHUB_ENV"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Shiin-Android
-          path: out/Shiin.apk
+          name: ${{ env.SHIIN_APK }}
+          path: out/${{ env.SHIIN_APK }}
