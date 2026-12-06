@@ -1,0 +1,7 @@
+{
+  "version": "1.4.9",
+  "notes": "Acesso remoto mais liso: o vídeo agora usa a placa de vídeo (H.264), com menos atraso e menos uso do processador.",
+  "file": "Shiin-Instalador.exe",
+  "sha256": "48a4598d0cc53b3bd792c224e9f160c8dfc5ff5104ef92284c48b64adb4bbf00",
+  "size": 84047359
+}
