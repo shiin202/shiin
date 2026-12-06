@@ -3,6 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('shiin', {
   win: a => ipcRenderer.send('win', a),
   tweaks: () => ipcRenderer.invoke('tweaks:list'),
+  openAdmin: () => ipcRenderer.invoke('tweaks:open-admin'),
   run: (id, mode) => ipcRenderer.invoke('tweaks:run', id, mode),
   openRestore: () => ipcRenderer.invoke('restore:open'),
   onLog: cb => ipcRenderer.on('log', (_, d) => cb(d)),
@@ -11,6 +12,9 @@ contextBridge.exposeInMainWorld('shiin', {
   openCinemaDiscord: slot => ipcRenderer.invoke('cinema:discord', slot),
   cinemaRequest: (action, body, token) => ipcRenderer.invoke('cinema:request', action, body, token),
   cinemaPlan: (uid, slot, action) => ipcRenderer.invoke('cinema:plan', uid, slot, action),
+  securityRun: (action, input) => ipcRenderer.invoke('security:run', action, input),
+  securityCancel: () => ipcRenderer.invoke('security:cancel'),
+  onSecurityEvent: callback => ipcRenderer.on('security:event', (_, event) => callback(event)),
   disks: () => ipcRenderer.invoke('sys:disks'),
   gpuList: () => ipcRenderer.invoke('gpu:list'),
   gpuOpen: target => ipcRenderer.invoke('gpu:open', target),

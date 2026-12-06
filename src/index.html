@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="auth.css">
 <link rel="stylesheet" href="social.css">
 <link rel="stylesheet" href="cinema.css">
+<link rel="stylesheet" href="security.css">
 </head>
 <body>
 <canvas id="bg"></canvas>
@@ -78,7 +79,11 @@
     <div class="card"><h3>Verificar atualizações</h3><p class="muted">O Windows e os sites dos fabricantes podem informar se existe uma atualização compatível. As informações acima não determinam se o driver é o mais recente.</p></div>
   </section>
   <section class="page" id="p-diagnostico"><div class="ph"><h2>Diagnóstico</h2><p>Consulte recursos e informações do Windows sem alterar configurações.</p></div><div class="tweaks" data-cat="diagnostico"></div></section>
-  <section class="page" id="p-seguranca"><div class="ph"><h2>Segurança</h2><p>Consulte o Microsoft Defender e inicie verificações com sua autorização.</p></div><div class="tweaks" data-cat="seguranca"></div></section>
+  <section class="page" id="p-seguranca">
+    <div class="ph"><h2>Central de Segurança</h2><p>Revise a proteção do Windows, investigue arquivos e acompanhe verificações.</p></div>
+    <div id="securityHub"></div>
+    <details class="card security-legacy"><summary>Ferramentas anteriores do Defender</summary><div class="tweaks" data-cat="seguranca"></div></details>
+  </section>
   <section class="page" id="p-desempenho"><div class="ph"><h2>Desempenho</h2><p>Ajustes de registro, serviços e políticas. Desfazer usa valores previstos e pode não recuperar suas configurações anteriores.</p></div><div class="tweaks" data-cat="desempenho"></div></section>
   <section class="page" id="p-input"><div class="ph"><h2>Input Lag</h2><p>Mouse e teclado respondendo mais rápido.</p></div><div class="tweaks" data-cat="input"></div></section>
   <section class="page" id="p-rede"><div class="ph"><h2>Rede & Ping</h2><p>Menos ping, DNS mais rápido e rede sem limite.</p></div><div class="tweaks" data-cat="rede"></div></section>
@@ -214,6 +219,7 @@
 <script src="vendor/peerjs.min.js"></script>
 <script src="fx.js"></script>
 <script src="renderer.js"></script>
+<script src="security-ui.js"></script>
 <script src="remote.js"></script>
 <script src="update.js"></script>
 <script src="dono.js"></script>

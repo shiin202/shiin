@@ -1,0 +1,25 @@
+#securityHub { display: grid; gap: 12px; }
+#securityHub [hidden] { display: none !important; }
+.sec-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.sec-nav { border-bottom: 1px solid #263851; padding-bottom: 10px; }
+.sec-body, .sec-results { display: grid; align-content: start; gap: 10px; }
+.sec-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); gap: 12px; }
+.sec-card { padding: 14px 16px; min-width: 0; overflow-wrap: anywhere; }
+.sec-card h3 { margin: 0 0 8px; }
+.sec-card .sec-row { margin: 6px 0; }
+.sec-card summary, .security-legacy summary { cursor: pointer; color: #a8e8fd; font-weight: 650; }
+.sec-muted { color: #b3bfd8; margin: 4px 0; overflow-wrap: anywhere; }
+.sec-stat { display: block; font-size: 1.65rem; margin: 5px 0; color: #a5dcfb; }
+.sec-card[data-level="good"] .sec-stat { color: #59e7b6; }
+.sec-card[data-level="warning"] .sec-stat { color: #f5cf79; }
+.sec-card[data-level="critical"] .sec-stat { color: #ff858e; }
+.sec-status { margin: 0; color: #bde7fa; }
+.sec-status[data-error="true"] { color: #ffadb2; }
+#securityHub progress { width: 100%; height: 8px; accent-color: #58cdf1; }
+#securityHub input:not([type="checkbox"]), #securityHub select { color: #e1eeff; background: #0b1526; border: 1px solid #345168; border-radius: 8px; padding: 7px 10px; max-width: 100%; }
+.sec-check { display: flex; gap: 8px; align-items: baseline; padding: 5px 0; color: #e1eeff; }
+.sec-list { padding-inline-start: 20px; margin: 6px 0; line-height: 1.5; }
+.sec-chart { display: flex; gap: 4px; height: 78px; align-items: flex-end; border-bottom: 1px solid #345168; }
+.sec-chart span { flex: 1; max-width: 22px; min-width: 3px; background: #63bede; border-radius: 4px 4px 0 0; }
+.sec-chart span[data-alert="true"] { background: #f5ae68; }
+.security-legacy { margin-top: 16px; padding: 12px; }

@@ -7,14 +7,15 @@
     if (postponed) return;
     $('#updVer').textContent = 'v' + s.version; $('#updNotes').textContent = s.notes || '';
     $('#updModal').hidden = false;
-    if (busyRemote()) { $('#updMsg').textContent = 'Você está em uma sessão remota. Atualize quando terminar.'; return; }
-    let n = 15; $('#updMsg').innerHTML = 'Atualizando sozinho em <b id="updCount">15</b> s…';
     clearInterval(countdown);
+    if (busyRemote()) { $('#updMsg').textContent = 'Você está em uma sessão remota. Atualize quando terminar.'; return; }
+    if (s.approval) { $('#updMsg').textContent = 'Clique em Atualizar agora e autorize o instalador no Windows.'; return; }
+    let n = 15; $('#updMsg').innerHTML = 'Atualizando sozinho em <b id="updCount">15</b> s…';
     countdown = setInterval(() => { n--; const c = $('#updCount'); if (c) c.textContent = n; if (n <= 0) { clearInterval(countdown); install(); } }, 1000);
   }
   async function install() { clearInterval(countdown); if (busyRemote()) { $('#updMsg').textContent = 'Termine a sessão remota antes de atualizar.'; return; } $('#updMsg').textContent = 'Preparando instalação…'; $('#updNow').disabled = $('#updLater').disabled = true; try { const ok = await shiin.installUpdate(); if (ok) { $('#updMsg').textContent = 'Instalando… o Shiin deve reabrir ao concluir.'; return; } } catch {} $('#updMsg').textContent = 'Não foi possível iniciar o instalador. O Shiin permanece aberto.'; $('#updNow').disabled = $('#updLater').disabled = false; }
   $('#updNow').onclick = install;
-  $('#updLater').onclick = () => { clearInterval(countdown); postponed = true; $('#updModal').hidden = true; toast('A atualização será instalada na próxima vez que abrir o Shiin.'); };
+  $('#updLater').onclick = () => { clearInterval(countdown); postponed = true; $('#updModal').hidden = true; toast('Você pode iniciar a instalação pelo botão Procurar atualização.'); };
   $('#updBtn').onclick = () => { postponed = false; $('#updBtn').classList.add('spin-on'); shiin.checkUpdate(); };
   shiin.onUpdate(s => {
     $('#updBtn').classList.remove('spin-on');

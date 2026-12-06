@@ -25,6 +25,7 @@ function go(p) {
   const a = $(`.side a[data-p="${p}"]`); $('.ind').style.top = a.offsetTop + 'px';
   $$('.page').forEach(s => s.classList.toggle('on', s.id === 'p-' + p));
   if (p === 'gpu') refreshGpu();
+  if (p === 'seguranca') document.dispatchEvent(new Event('shiin-security-open'));
 }
 $$('.side a').forEach(a => a.onclick = () => go(a.dataset.p));
 
@@ -72,6 +73,7 @@ async function runTweak(id, mode = 'apply') {
   const r = await shiin.run(id, mode);
   setBusy(-1);
   if (card) { card.classList.remove('running'); card.classList.remove('done'); void card.offsetWidth; card.classList.add('done'); }
+  if (r?.needsAdmin) await shiin.openAdmin();
   const t = TW.find(x => x.id === id);
   if (r && r.ok && t && t.hasUndo) { t.applied = mode !== 'undo'; renderCard(t); }
   return r;

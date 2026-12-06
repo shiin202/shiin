@@ -591,6 +591,10 @@ function fileData(d) {
   };
   $('#autoOn').onchange = async e => {
     const r = await shiin.autostartSet(e.target.checked);
-    if (!r.ok) { e.target.checked = !e.target.checked; toast('Não deu: ' + r.msg, 'err'); } else toast(e.target.checked ? 'O Shiin vai abrir escondido quando o Windows ligar.' : 'Não inicia mais com o Windows.', 'ok');
+    if (!r.ok) {
+      e.target.checked = !e.target.checked;
+      if (r.needsAdmin) await shiin.openAdmin();
+      else toast('Não deu: ' + r.msg, 'err');
+    } else toast(e.target.checked ? 'O Shiin vai abrir escondido quando o Windows ligar.' : 'Não inicia mais com o Windows.', 'ok');
   };
 })();

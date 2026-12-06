@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, desktopCapturer, screen, shell, dialog, Notification, Tray, Menu, nativeImage, net, protocol } = require('electron');
+const { app, BrowserWindow, ipcMain, desktopCapturer, screen, shell, dialog, Notification, Tray, Menu, nativeImage, net, protocol, safeStorage } = require('electron');
 const crypto = require('crypto');
 const { spawn, execSync } = require('child_process');
 const path = require('path');
@@ -6,6 +6,7 @@ const { pathToFileURL } = require('url');
 const fs = require('fs');
 const os = require('os');
 const { configureDisplayCapture, setupCinemaDesktop } = require('./cinema-desktop');
+const { setupSecurity } = require('./security');
 protocol.registerSchemesAsPrivileged([{ scheme: 'shiin-cinema-media', privileges: { standard: true, secure: true, corsEnabled: true, stream: true } }]);
 // Instalar o registro antes de carregar o restante do aplicativo.
 const logFile = path.join(app.getPath('appData'), 'Shiin', 'log.txt');
@@ -33,11 +34,14 @@ const writeCfg = c => fs.writeFileSync(cfgFile, JSON.stringify(c, null, 2));
 function isAdmin() {
   try { execSync('net session', { stdio: 'ignore' }); return true; } catch { return false; }
 }
-function relaunchAsAdmin() {
-  startupLog('Sem permissão de administrador: pedindo elevação.');
-  const args = process.argv.slice(1).map(a => `'${a.replace(/'/g, "''")}'`).join(',');
-  const cmd = `Start-Process -FilePath '${process.execPath}' ${args ? `-ArgumentList ${args}` : ''} -Verb RunAs`;
-  spawn('powershell.exe', ['-NoProfile', '-Command', cmd], { detached: true, stdio: 'ignore' }).unref();
+async function relaunchAsAdmin() {
+  if (!app.isPackaged || process.platform !== 'win32' || isAdmin()) return false;
+  const command = `$ErrorActionPreference='Stop'; Start-Process -FilePath '${process.execPath.replace(/'/g, "''")}' -ArgumentList '--admin-handoff=${process.pid}' -Verb RunAs`;
+  const result = await runPS(command);
+  if (result.code !== 0) return false;
+  startupLog('Reabertura com administrador autorizada.');
+  setTimeout(() => app.quit(), 200);
+  return true;
 }
 
 // ───────── PowerShell ─────────
@@ -101,13 +105,18 @@ function createWindow() {
   win.on('closed', () => { win = null; app.quit(); });
 }
 
-app.whenReady().then(() => {
-  if (process.platform === 'win32' && !isAdmin() && !process.argv.includes('--sem-admin')) {
-    relaunchAsAdmin();
-    return app.quit();
+app.whenReady().then(async () => {
+  const handoff = process.argv.find(arg => /^--admin-handoff=\d+$/.test(arg));
+  if (handoff && isAdmin()) {
+    const previous = Number(handoff.split('=')[1]);
+    for (let attempt = 0; attempt < 44 && previous > 0 && previous !== process.pid; attempt++) {
+      try { process.kill(previous, 0); } catch { break; }
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
   }
   if (!app.requestSingleInstanceLock()) return app.quit();
   setupCinemaDesktop({ ipcMain, protocol, net, shell, dialog, window: () => win, isAppFrame, dataDir });
+  setupSecurity({ app, ipcMain, BrowserWindow, shell, dialog, safeStorage, getWindow: () => win, isAppFrame, dataDir });
   app.on('second-instance', () => showWin());
   createWindow();
   createTray();
@@ -138,7 +147,7 @@ ipcMain.handle('tweaks:run', async (e, id, mode) => {
   const t = tweaks.find(x => x.id === id);
   if (!t) return { ok: false };
   const log = l => e.sender.send('log', { id, line: l });
-  if (process.platform === 'win32' && !isAdmin()) { log('⚠️ O Shiin abriu sem permissão de administrador. Feche e abra pelo atalho do Shiin para otimizar.'); return { ok: false }; }
+  if (process.platform === 'win32' && !isAdmin() && !['defender_status','defender_threats'].includes(t.id)) { log('⚠️ Esta ação exige administrador.'); return { ok: false, needsAdmin: true }; }
   if (!t.noBackup && (t.undo || mode === 'apply')) await ensureBackup(log);
   const script = mode === 'undo' ? t.undo : t.apply;
   if (!script) return { ok: false };
@@ -147,6 +156,13 @@ ipcMain.handle('tweaks:run', async (e, id, mode) => {
   if (r.code === 0 && t.undo) { const st = readState(); if (mode === 'undo') delete st[id]; else st[id] = Date.now(); writeState(st); }
   log(r.code === 0 ? '✅ Concluído' : `⚠️ Terminou com código ${r.code}`);
   return { ok: r.code === 0 };
+});
+
+ipcMain.handle('tweaks:open-admin', async event => {
+  if (!isAppFrame(event.senderFrame)) return false;
+  const approval = await dialog.showMessageBox(win, { type:'question', title:'Shiin', message:'Reabrir o Shiin como administrador?',
+    detail:'Chamadas e sessões em andamento serão encerradas. Execute a ação novamente depois de reabrir.', buttons:['Cancelar','Reabrir'], defaultId:0, cancelId:0, noLink:true });
+  return approval.response === 1 && relaunchAsAdmin();
 });
 
 ipcMain.handle('restore:open', () => spawn('rstrui.exe', [], { detached: true }));
@@ -260,7 +276,7 @@ ipcMain.handle('clip:write', (_, t) => require('electron').clipboard.writeText(t
 const UPDATE = require('./update-config.json'); // { owner, repo }
 const verNum = v => String(v).replace(/^v/i, '').split('.').map(n => parseInt(n) || 0);
 const isNewer = (a, b) => { const x = verNum(a), y = verNum(b); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
-let updState = { status: 'idle' }, updFile = null;
+let updState = { status: 'idle' }, updFile = null, updHash = null, installingUpdate = false;
 const sendUpd = () => win && win.webContents.send('update:state', updState);
 
 async function checkUpdate(manual) {
@@ -274,7 +290,8 @@ async function checkUpdate(manual) {
     const rel = await r.json();
     if (!rel.version || !isNewer(rel.version, app.getVersion())) { updState = { status: 'latest', version: app.getVersion() }; if (manual) sendUpd(); return; }
     const version = String(rel.version).replace(/^v/i, '');
-    const asset = { size: rel.size, digest: rel.sha256 ? 'sha256:' + rel.sha256 : null };
+    if (!/^\d+\.\d+\.\d+$/.test(version) || !/^[a-f0-9]{64}$/i.test(rel.sha256 || '')) throw new Error('Manifesto de atualização inválido.');
+    const asset = { size: rel.size, hash: rel.sha256.toLowerCase() };
     updState = { status: 'downloading', version, notes: rel.notes || '', pct: 0 }; sendUpd();
     const dl = await net.fetch(base + encodeURIComponent(rel.file) + '?t=' + Date.now(), { headers: { 'User-Agent': 'Shiin-Updater' } });
     if (!dl.ok) throw new Error('Download falhou (' + dl.status + ')');
@@ -288,32 +305,43 @@ async function checkUpdate(manual) {
       const pct = Math.floor(got / total * 100); if (pct !== lastPct) { lastPct = pct; updState.pct = pct; sendUpd(); }
     }
     await new Promise(res => ws.end(res));
-    if (asset.digest && asset.digest.startsWith('sha256:') && asset.digest.slice(7) !== hash.digest('hex')) { fs.rmSync(file, { force: true }); throw new Error('Arquivo corrompido, vai tentar de novo depois.'); }
-    updFile = file; updState = { status: 'ready', version, notes: updState.notes }; sendUpd();
+    if (asset.hash !== hash.digest('hex')) { fs.rmSync(file, { force: true }); throw new Error('Arquivo corrompido, vai tentar de novo depois.'); }
+    updFile = file; updHash = asset.hash; updState = { status: 'ready', version, notes: updState.notes, approval: process.platform === 'win32' && !isAdmin() }; sendUpd();
   } catch (e) { updState = { status: 'error', msg: e.message }; if (manual) sendUpd(); }
 }
 ipcMain.handle('update:check', () => checkUpdate(true));
 ipcMain.handle('update:state', () => ({ ...updState, current: app.getVersion() }));
-ipcMain.handle('update:install', () => {
-  if (!updFile || !fs.existsSync(updFile)) return false;
-  // O Shiin já roda como administrador (manifesto do .exe), então abre o instalador
-  // direto, sem PowerShell. O instalador fecha o Shiin, copia os arquivos e reabre.
+ipcMain.handle('update:install', async event => {
+  if (!isAppFrame(event.senderFrame) || installingUpdate || !updHash || !updFile || !fs.existsSync(updFile)) return false;
+  installingUpdate = true;
   try {
+    const digest = crypto.createHash('sha256');
+    for await (const part of fs.createReadStream(updFile)) digest.update(part);
+    if (digest.digest('hex') !== updHash) {
+      updFile = updHash = null;
+      updState = { status: 'error', msg: 'O instalador mudou após o download. Procure a atualização novamente.' };
+      sendUpd();
+      throw Error(updState.msg);
+    }
     startupLog('Abrindo instalador da atualização: ' + updFile);
-    const child = spawn(updFile, ['/S'], { detached: true, stdio: 'ignore', windowsHide: true });
-    child.on('error', e => { startupLog('Falha ao abrir instalador: ' + e.message); updState = { status: 'error', msg: 'Não foi possível abrir o instalador. Instale manualmente.' }; sendUpd(); });
-    child.once('spawn', () => {
+    if (process.platform === 'win32' && !isAdmin()) {
+      const file = updFile.replace(/'/g, "''");
+      const request = await runPS(`$ErrorActionPreference='Stop'; Start-Process -FilePath '${file}' -ArgumentList '/S' -Verb RunAs`);
+      if (request.code !== 0) throw Error('O Windows não abriu o instalador com permissão de administrador.');
+    } else {
+      const child = spawn(updFile, ['/S'], { detached: true, stdio: 'ignore', windowsHide: true });
+      await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
       child.unref();
-      startupLog('Instalador aberto; fechando o Shiin para atualizar.');
-      quitting = true;
-      try { inputProc && inputProc.kill(); } catch {}
-      try { tray && tray.destroy(); tray = null; } catch {}
-      try { overlay && overlay.destroy(); } catch {}
-      try { app.releaseSingleInstanceLock(); } catch {}
-      setTimeout(() => app.exit(0), 200);
-    });
+    }
+    startupLog('Instalador aberto; fechando o Shiin para atualizar.');
+    quitting = true;
+    try { inputProc && inputProc.kill(); } catch {}
+    try { tray && tray.destroy(); tray = null; } catch {}
+    try { overlay && overlay.destroy(); } catch {}
+    try { app.releaseSingleInstanceLock(); } catch {}
+    setTimeout(() => app.exit(0), 200);
     return true;
-  } catch (e) { startupLog('Falha ao preparar atualização: ' + e.message); return false; }
+  } catch (e) { installingUpdate = false; startupLog('Falha ao preparar atualização: ' + e.message); return false; }
 });
 app.whenReady().then(() => { setTimeout(() => checkUpdate(false), 8000); setInterval(() => checkUpdate(false), 3 * 60 * 60 * 1000); });
 
@@ -355,6 +383,7 @@ ipcMain.handle('unatt:check', (_, pass) => {
   return { ok: false, why: 'senha' };
 });
 ipcMain.handle('autostart:set', async (_, on) => {
+  if (process.platform === 'win32' && !isAdmin()) return { ok: false, needsAdmin: true, msg: 'Esta ação exige administrador.' };
   const c = readCfg();
   const exe = process.execPath.replace(/"/g, '');
   const r = await runPS(on ? `$ErrorActionPreference='Stop'; try { $a = New-ScheduledTaskAction -Execute '${exe.replace(/'/g, "''")}' -Argument '--minimizado'; $t = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME; $p = New-ScheduledTaskPrincipal -UserId $env:USERNAME -RunLevel Highest -LogonType Interactive; $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds 0); Register-ScheduledTask -TaskName 'Shiin' -Action $a -Trigger $t -Principal $p -Settings $s -Force | Out-Null; Write-Output OK } catch { Write-Output $_.Exception.Message }` : `Unregister-ScheduledTask -TaskName 'Shiin' -Confirm:$false -ErrorAction SilentlyContinue; Write-Output OK`);
