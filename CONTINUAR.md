@@ -4,8 +4,8 @@ Dono: Shiin (GitHub `shiin202`, Firebase nick `shiinplay`). Fala português, que
 **Regra de ouro: só serviços grátis.** Nada que peça cartão (Cloudflare TURN e Metered 20 GB pediram cartão → descartados).
 
 ## Estado atual (06/12/2026)
-- **PC: 1.4.0** (Electron 33) — publicado na branch `updates` (auto-update).
-- **Celular: 1.3.3** (Android WebView) — publicado na branch `android` via GitHub Actions.
+- **PC: 1.4.2** (Electron 33) — publicado na branch `updates` (auto-update). O instalador baixado do GitHub bate com o tamanho e o SHA-256 do manifesto.
+- **Celular: 1.3.5** (Android WebView, `versionCode` 122) — publicado na branch `android` via GitHub Actions. O APK usa o mesmo certificado da versão 1.3.3.
 - Links para amigos (sempre a versão mais nova):
   - PC: https://github.com/shiin202/shiin/raw/updates/Shiin-Instalador.exe
   - Android: https://github.com/shiin202/shiin/raw/android/Shiin.apk
@@ -35,16 +35,15 @@ npm install
 npx electron-builder --win dir
 node build-manifest.js
 makensis -DVERSION=X.Y.Z installer.nsi
-./publicar-atualizacao.sh X.Y.Z "o que mudou"
 ```
-(subir `"version"` no `package.json` antes). Android: subir `versionName` em `android/app/build.gradle` e dar push em `main` — o Actions publica sozinho.
+Suba `"version"` no `package.json` antes de compilar. Na branch `updates`, publique o executável e o `latest.json` juntos em um commit acrescentado ao histórico atual. O `publicar-atualizacao.sh` antigo recria a branch e pode remover a pasta `manager/`. No Android, subir `versionName` em `android/app/build.gradle` e dar push em `main` dispara a publicação pelo Actions.
 
 ## Cuidados
 - Nunca compartilhar `D:\shiinboost\chave-do-app-NAO-COMPARTILHE` (chave de assinatura do APK).
 - Senhas/chaves de TURN ficam no Firestore (`config/turn`), **não** no GitHub (repo público).
 - Mexendo no PC dele: não mexer nas telas da live nem minimizar o jogo.
 
-## Versões locais Windows 1.4.2 e Android 1.3.5
+## Windows 1.4.2 e Android 1.3.5
 
 - A área Conversas abre chat de amigos, chamadas, salas, comunidade, ajuda, chamados e perfil. `social-data.js`, `social.js`, `social-media.js`, `social-config.js` e `social.css` têm cópias idênticas nos dois aplicativos. Ao alterar, copie para `android/app/src/main/assets/www/`.
 - As conversas têm recibos, indicador de digitação, anexos de até 128 KB e histórico paginado. A lista de conversas recentes combina duas consultas de até 50 documentos e o contador fica no aparelho.
@@ -53,4 +52,4 @@ makensis -DVERSION=X.Y.Z installer.nsi
 - A pausa do Cinema suspende o áudio e troca o vídeo transmitido durante a pausa. O anfitrião controla manualmente o reprodutor de origem. O código da sala funciona como convite privado, com validade máxima de quatro horas. Compartilhe só com participantes convidados.
 - Comunidade tem cinco canais, avisos exclusivos do dono, respostas, reações, exclusão e silenciamento de uma hora. Perfis têm apelido, bio, status manual e avatar de catálogo. Android tem notificações locais enquanto o sistema mantém o aplicativo ativo em segundo plano. O Windows oferece pedido de ajuda com aceite e relatório de CPU, RAM e espaço livre com confirmação.
 - A sessão remota fecha depois de mais de oito segundos sem mensagens. No Android, cinco segundos em segundo plano aciona a saída, com exceção do seletor de arquivos. Reconexão automática exige token e ID do par. O instalador preserva backups numerados, prepara a cópia antes de trocar pastas e grava `%TEMP%\shiin-install.log`.
-- As regras sociais estão no arquivo `firestore.rules`. Publique pelo Console do Firebase antes de liberar as versões. `firebase.local.json` e `tests/` reproduzem os testes locais. Mantenha os canais públicos na versão anterior até passar pelos testes com dois aparelhos e validar a assinatura de produção do Android.
+- As regras sociais do `firestore.rules` foram publicadas no Console do Firebase em 06/12/2026. A versão ativa foi conferida com o arquivo testado. `firebase.local.json` e `tests/` reproduzem os testes locais. Ainda falta verificar a atualização completa em Windows já instalado e testar chamadas e Cinema entre aparelhos reais.
