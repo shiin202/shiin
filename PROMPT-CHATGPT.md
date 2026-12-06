@@ -16,6 +16,18 @@ Você vai continuar o desenvolvimento do **Shiin**, meu programa para Windows (E
 - Voz, vídeo, tela e cinema vão **direto entre os aparelhos** (WebRTC via PeerJS que já usamos), não pelo Firebase.
 - Nunca mexer na pasta `chave-do-app-NAO-COMPARTILHE`.
 
+## 0. CORRIGIR PRIMEIRO: sessão "fantasma" quando o app do celular é fechado
+**O que acontece:** conectei no PC pelo celular, fechei o app do celular, e o PC **continuou achando que estava conectado**. Quando tentei acessar de novo, não deixou (o PC respondeu "já está em outra sessão" / `busy`).
+
+**Por quê:** ao fechar o app, o celular não manda `bye`, e a conexão WebRTC só "morre" depois de muito tempo. O host continua com `host` preenchido e recusa novas conexões. A nova conexão também não tem o `tok` da reconexão (o app foi fechado), então não entra como "resume".
+
+**Como corrigir (PC `src/remote.js` e Android `app.js`/`MainActivity.java`):**
+1. **Host verifica se quem acessa ainda está vivo:** guardar `host.lastSeen = Date.now()` a cada mensagem recebida (o visualizador já manda `ping` a cada 2 s). Se passar **8 s sem nada**, encerrar a sessão (`endHost(..., true)`), liberar o PC e o overlay.
+2. **Mesmo aparelho voltando:** se chegar `hello` de um `conn.peer` igual ao da sessão atual (mesmo ID do celular/PC), encerrar a sessão velha na hora e tratar a nova normalmente (sem responder `busy`). Se a sessão velha caiu há menos de 2 min, aceitar sem pedir "Aceitar" de novo.
+3. **Celular avisa ao fechar:** no app, mandar `{t:'bye'}` em `pagehide`/`visibilitychange` (quando o app vai para segundo plano por mais de alguns segundos) e no `onDestroy`/`onPause` da `MainActivity` (chamar uma função JS pelo WebView que manda o `bye` e fecha a conexão).
+4. **Botão "Desconectar" sempre visível** no PC enquanto alguém está conectado (já existe `#hostEnd`, garantir que aparece e funciona) e um botão "Encerrar sessões presas" no Painel do Dono/Remoto.
+5. Testar: conectar pelo celular → matar o app → em até 10 s o PC volta a "pronto" → conectar de novo funciona.
+
 ## O que quero adicionar (nesta ordem)
 
 ### 1. Chat (PC e celular)
