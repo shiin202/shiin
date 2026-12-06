@@ -192,13 +192,14 @@ public class MainActivity extends Activity {
         super.onResume();
         foreground = true;
         backgroundHandler.removeCallbacks(endBackgroundSession);
+        try { if (web != null) web.evaluateJavascript("window.shiinForeground && window.shiinForeground()", null); } catch (RuntimeException ignored) {}
     }
 
     @Override
     protected void onDestroy() {
         if (pendingMedia != null) { pendingMedia.deny(); pendingMedia = null; }
         backgroundHandler.removeCallbacks(endBackgroundSession);
-        try { if (web != null) web.evaluateJavascript("window.shiinCloseForBackground && window.shiinCloseForBackground()", null); } catch (RuntimeException ignored) {}
+        try { if (web != null) web.evaluateJavascript("window.shiinCloseForBackground && window.shiinCloseForBackground(true)", null); } catch (RuntimeException ignored) {}
         super.onDestroy();
     }
 

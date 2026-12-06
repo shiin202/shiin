@@ -4,8 +4,8 @@ Dono: Shiin (GitHub `shiin202`, Firebase nick `shiinplay`). Fala português, que
 **Regra de ouro: só serviços grátis.** Nada que peça cartão (Cloudflare TURN e Metered 20 GB pediram cartão → descartados).
 
 ## Estado atual (06/12/2026)
-- **PC: 1.4.5** (Electron 33) — atualização distribuída pela branch `updates`.
-- **Celular: 1.3.8** (Android WebView) — APK distribuído pela branch `android` via GitHub Actions.
+- **PC: 1.4.9** (Electron 33) — atualização distribuída pela branch `updates`. A Central de Segurança em teste local está no Windows 1.4.10.
+- **Celular: 1.4.2** (Android WebView) — APK distribuído pela branch `android` via GitHub Actions.
 - Links para amigos (sempre a versão mais nova):
   - PC: https://github.com/shiin202/shiin/raw/updates/Shiin-Instalador.exe
   - Android: https://github.com/shiin202/shiin/raw/android/Shiin.apk
@@ -64,7 +64,7 @@ Suba `"version"` no `package.json` antes de compilar. Na branch `updates`, publi
 - A entrada mostra o estado do vínculo antes da programação. A prévia das poltronas fica recolhida até ser aberta e, dentro da sala, os controles de transmissão aparecem acima da tela do Cinema. O seletor de tela permite cancelar e tentar de novo.
 - Validação pendente entre aparelhos reais: atualização do Windows a partir da versão anterior, instalação sobre a versão anterior no Android, entrada e troca entre as chamadas, escolha de assentos e reprodução com áudio do Windows para o Android.
 
-## Central de Segurança do Windows 1.4.6 em teste local
+## Central de Segurança do Windows 1.4.10 em teste local
 
 - A aba Segurança abre a Central. O painel consulta antivírus registrado, Microsoft Defender, eventos do antivírus, firewall, exclusões e algumas configurações do Windows. Os pontos são a soma de verificações conhecidas. Não há cobertura de CVEs nem garantia de ausência de malware.
 - `src/security/` contém o inventário e as ações do Windows, o analisador de arquivos, o cofre e o monitor de atividade. As rotas são exclusivas da janela principal do Windows. O instalador continua a pedir administrador. A interface usa as permissões atuais e as operações administrativas pedem elevação quando necessário. O atalho para reabrir como administrador continua disponível ao tentar uma otimização que exige elevação.
@@ -72,3 +72,12 @@ Suba `"version"` no `package.json` antes de compilar. Na branch `updates`, publi
 - ZIP e APK têm leitura de índice e amostra limitada de scripts sem extração. RAR e 7Z têm leitura de nomes pelo `tar.exe` do Windows quando reconhecidos. Arquivos comprimidos aninhados ou com senha não têm o conteúdo aberto. Nenhum arquivo é executado pelo analisador.
 - O cofre isola arquivos selecionados de Downloads, com AES-GCM e metadados protegidos pelo Windows. A quarentena do Defender é gerenciada na Segurança do Windows. Desativação com backup atende tarefas fora da pasta Microsoft e entradas pessoais Run/RunOnce. DNS, hosts, proxy, certificados, serviços, drivers e WMI ficam disponíveis para auditoria.
 - Consultas de reputação exigem chave própria e confirmação. Não existem uploads. O monitor de atividade é opcional e guarda só contagens na sessão. Exportações HTML, PDF, TXT e JSON são locais.
+
+## Revisão do Claude (06/12, PC 1.4.6 / Android 1.3.9)
+- Revisado: segredos (nada vazado), regras do Firestore (ok), XSS no chat/painéis (ok, tudo escapado), acesso remoto ponta a ponta (ok).
+- Android: sair do app por alguns segundos agora **estaciona** a sessão (`shiinCloseForBackground()` sem `bye`); ao voltar (`onResume` → `shiinForeground()`) reconecta com o `tok` sem pedir Aceitar. Fechar o app de vez (`onDestroy` → `shiinCloseForBackground(true)`) encerra e libera o PC.
+- PC: se o **mesmo aparelho** (mesmo `conn.peer`) conectar de novo, a sessão/pedido velho é trocado pelo novo em vez de responder `busy`.
+- Testes `social-ui` e `social-rules` precisam de `jsdom` e `@firebase/rules-unit-testing` (+ emulador) instalados para rodar.
+- PC 1.4.7 / Android 1.4.0: o último movimento do mouse/dedo sempre é enviado (antes era descartado pelo limitador e o cursor parava antes do lugar).
+- PC 1.4.8 / Android 1.4.1 (Cinema): áudio Opus estéreo 192 kbps (sdpTransform `hiFiAudio`), vídeo até 8 Mbps dividido pelo nº de pessoas (24 Mbps total, mín. 3), `maintain-framerate`, contentHint motion/music, jitterBufferTarget 250 ms em quem assiste.
+- PC 1.4.9 / Android 1.4.2 (remoto): `preferH264` (sdpTransform) na oferta de quem acessa e na resposta do host → vídeo em H.264 (codificação pela placa de vídeo no Windows, decodificação por hardware no celular). Testado: inbound codec H264 42e01f.

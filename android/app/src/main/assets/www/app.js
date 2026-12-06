@@ -148,6 +148,26 @@ function connect(id, pass) {
   wireConn(conn, s0);
 }
 
+// Prefere H.264 (decodificado pelo hardware do celular; no PC é codificado pela placa de vídeo).
+function preferH264(sdp) {
+  try {
+    const lines = sdp.split('\r\n'), mi = lines.findIndex(l => l.startsWith('m=video '));
+    if (mi < 0) return sdp;
+    const parts = lines[mi].split(' '), pts = parts.slice(3);
+    const rtp = pt => lines.find(l => l.startsWith('a=rtpmap:' + pt + ' ')) || '';
+    const fmtp = pt => lines.find(l => l.startsWith('a=fmtp:' + pt + ' ')) || '';
+    const h264 = pts.filter(pt => /H264\/90000/i.test(rtp(pt)));
+    if (!h264.length) return sdp;
+    // primeiro o modo 1 + perfil baseline com restrições (o que todo hardware suporta)
+    const rank = pt => (/packetization-mode=1/.test(fmtp(pt)) ? 0 : 2) + (/profile-level-id=42e0/i.test(fmtp(pt)) ? 0 : 1);
+    h264.sort((a, b) => rank(a) - rank(b));
+    const rtx = pts.filter(pt => h264.some(h => new RegExp('apt=' + h + '(;|$)').test(fmtp(pt))));
+    const first = [...h264, ...rtx];
+    lines[mi] = [...parts.slice(0, 3), ...first, ...pts.filter(pt => !first.includes(pt))].join(' ');
+    return lines.join('\r\n');
+  } catch { return sdp; }
+}
+
 function wireConn(conn, s0) {
   conn.on('open', () => { if (sess === s0 && s0.conn === conn) conn.send({ t: 'hello', v: 2, name: (ShiinAuth.user && ShiinAuth.user.nick ? ShiinAuth.user.nick + ' (celular)' : 'Celular'), pass: s0.pass || undefined, client: 'android', resume: s0.tok || undefined }); });
   conn.on('data', d => { if (sess === s0 && s0.conn === conn) onData(d, s0.giveUp); });
@@ -175,7 +195,7 @@ function onData(d, giveUp) {
       autoQuality();
       if (!sess.reverse) try { // pede o vídeo no mesmo sentido da conexão que funcionou
         const cv = document.createElement('canvas'); cv.width = 2; cv.height = 2; cv.getContext('2d').fillRect(0, 0, 2, 2);
-        const s1 = sess, call = peer.call(s1.conn.peer, cv.captureStream(1), { metadata: { screen: true } });
+        const s1 = sess, call = peer.call(s1.conn.peer, cv.captureStream(1), { metadata: { screen: true }, sdpTransform: preferH264 });
         s1.call = call;
         call.on('close', () => { if (sess === s1 && s1.call === call && s1.accepted) dropped(s1); });
         call.on('stream', st => { if (sess !== s1) return; const v = $('#video'); v.srcObject = st; try { call.peerConnection.getReceivers().forEach(r => { try { r.playoutDelayHint = 0; } catch {} try { r.jitterBufferTarget = 0; } catch {} }); } catch {} v.onloadedmetadata = () => { $('#wait').hidden = true; layout(); }; });
@@ -241,7 +261,19 @@ function endSession(silent, msg) {
 
 // O Android pode fechar o processo sem disparar eventos de rede. Aviso é melhor esforço;
 // o PC também usa um limite de inatividade caso o aviso não chegue.
-window.shiinCloseForBackground = () => { if (sess) endSession(false, 'Sessão encerrada ao sair do aplicativo.'); };
+// Saiu do app por alguns segundos: "estaciona" a sessão (sem avisar 'bye'), para voltar sem pedir
+// Aceitar de novo (o PC guarda a vaga por 2 min). Fechou o app de vez (final=true): encerra e libera o PC.
+window.shiinCloseForBackground = final => {
+  if (!sess) return;
+  const s = sess;
+  if (final || !s.accepted || !s.tok) return endSession(false, 'Sessão encerrada ao sair do aplicativo.');
+  s.parked = true; s.accepted = false; s.resuming = false;
+  clearInterval(s.pinger); clearTimeout(s.watch);
+  try { s.fconn && s.fconn.close(); } catch {} s.fconn = null;
+  const call = s.call; s.call = null; try { call && call.close(); } catch {}
+  const old = s.conn; s.conn = { peer: old.peer, open: false, send() {}, close() {} }; try { old.close(); } catch {}
+};
+window.shiinForeground = () => { if (sess && sess.parked) { sess.parked = false; dropped(sess); } };
 window.addEventListener('pagehide', () => { if (sess) { try { sess.conn.send({ t: 'bye' }); } catch {} } });
 
 // ───────── Imagem: encaixe, zoom e cursor ─────────
@@ -314,8 +346,12 @@ let mode = store.get('mode', 'trackpad');
 const modeName = () => mode === 'trackpad' ? 'Trackpad' : 'Toque direto';
 $('#modeLbl').textContent = modeName();
 let lastSend = 0;
+let cursorTail = null;
 function sendCursor(force) {
-  const n = performance.now(); if (!force && n - lastSend < 16) return; lastSend = n;
+  const n = performance.now();
+  clearTimeout(cursorTail);
+  if (!force && n - lastSend < 12) { cursorTail = setTimeout(() => sendCursor(true), 12 - (n - lastSend)); layout(); return; } // o último ponto sempre chega
+  lastSend = n;
   if (can()) send({ t: 'm', x: cur.x, y: cur.y });
   layout();
 }
