@@ -148,6 +148,26 @@ function connect(id, pass) {
   wireConn(conn, s0);
 }
 
+// Prefere H.264 (decodificado pelo hardware do celular; no PC é codificado pela placa de vídeo).
+function preferH264(sdp) {
+  try {
+    const lines = sdp.split('\r\n'), mi = lines.findIndex(l => l.startsWith('m=video '));
+    if (mi < 0) return sdp;
+    const parts = lines[mi].split(' '), pts = parts.slice(3);
+    const rtp = pt => lines.find(l => l.startsWith('a=rtpmap:' + pt + ' ')) || '';
+    const fmtp = pt => lines.find(l => l.startsWith('a=fmtp:' + pt + ' ')) || '';
+    const h264 = pts.filter(pt => /H264\/90000/i.test(rtp(pt)));
+    if (!h264.length) return sdp;
+    // primeiro o modo 1 + perfil baseline com restrições (o que todo hardware suporta)
+    const rank = pt => (/packetization-mode=1/.test(fmtp(pt)) ? 0 : 2) + (/profile-level-id=42e0/i.test(fmtp(pt)) ? 0 : 1);
+    h264.sort((a, b) => rank(a) - rank(b));
+    const rtx = pts.filter(pt => h264.some(h => new RegExp('apt=' + h + '(;|$)').test(fmtp(pt))));
+    const first = [...h264, ...rtx];
+    lines[mi] = [...parts.slice(0, 3), ...first, ...pts.filter(pt => !first.includes(pt))].join(' ');
+    return lines.join('\r\n');
+  } catch { return sdp; }
+}
+
 function wireConn(conn, s0) {
   conn.on('open', () => { if (sess === s0 && s0.conn === conn) conn.send({ t: 'hello', v: 2, name: (ShiinAuth.user && ShiinAuth.user.nick ? ShiinAuth.user.nick + ' (celular)' : 'Celular'), pass: s0.pass || undefined, client: 'android', resume: s0.tok || undefined }); });
   conn.on('data', d => { if (sess === s0 && s0.conn === conn) onData(d, s0.giveUp); });
@@ -175,7 +195,7 @@ function onData(d, giveUp) {
       autoQuality();
       if (!sess.reverse) try { // pede o vídeo no mesmo sentido da conexão que funcionou
         const cv = document.createElement('canvas'); cv.width = 2; cv.height = 2; cv.getContext('2d').fillRect(0, 0, 2, 2);
-        const s1 = sess, call = peer.call(s1.conn.peer, cv.captureStream(1), { metadata: { screen: true } });
+        const s1 = sess, call = peer.call(s1.conn.peer, cv.captureStream(1), { metadata: { screen: true }, sdpTransform: preferH264 });
         s1.call = call;
         call.on('close', () => { if (sess === s1 && s1.call === call && s1.accepted) dropped(s1); });
         call.on('stream', st => { if (sess !== s1) return; const v = $('#video'); v.srcObject = st; try { call.peerConnection.getReceivers().forEach(r => { try { r.playoutDelayHint = 0; } catch {} try { r.jitterBufferTarget = 0; } catch {} }); } catch {} v.onloadedmetadata = () => { $('#wait').hidden = true; layout(); }; });

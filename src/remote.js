@@ -69,7 +69,7 @@ async function startPeer() {
   });
   peer.on('call', call => {
     if (host && call.peer === host.conn.peer && call.metadata && call.metadata.screen && !host.call) {
-      call.answer(host.stream); host.call = call; { const hh = host; setTimeout(() => checkRelay(hh), 4000); }
+      call.answer(host.stream, { sdpTransform: preferH264 }); host.call = call; { const hh = host; setTimeout(() => checkRelay(hh), 4000); }
       call.on('close', () => host && host.call === call && endHost('Conexão caiu — esperando o outro PC voltar…', true));
       const cur = host; setTimeout(() => { if (host === cur && cur.quality) setQuality(cur.quality.bitrate, cur.quality.scale, cur.quality.fps); }, 1500);
       return;
@@ -166,7 +166,7 @@ async function acceptHost(conn, name, unattended, resumeWith) {
     host = { conn, name, stream, call: null, tok: resumeWith || (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2) + Date.now()) };
     host.lastSeen = performance.now();
     beginHostWatchdog(host);
-    const startCall = () => { if (!host || host.conn !== conn || host.call) return; const c = peer.call(conn.peer, stream); host.call = c; { const hh = host; setTimeout(() => checkRelay(hh), 4000); } c.on('close', () => host && host.call === c && endHost('Conexão caiu — esperando o outro PC voltar…', true)); };
+    const startCall = () => { if (!host || host.conn !== conn || host.call) return; const c = peer.call(conn.peer, stream, { sdpTransform: preferH264 }); host.call = c; { const hh = host; setTimeout(() => checkRelay(hh), 4000); } c.on('close', () => host && host.call === c && endHost('Conexão caiu — esperando o outro PC voltar…', true)); };
     if (conn.reverse) startCall();
     else if ((conn.shiinV || 1) >= 2) setTimeout(startCall, 6000); // visualizador novo chama; se não chamar em 6 s, chama daqui
     else startCall();
@@ -207,6 +207,27 @@ function hostData(d) {
     case 'bye': endHost('A sessão foi encerrada.'); break;
     default: fileData(d);
   }
+}
+
+// Prefere H.264 no vídeo: no Windows ele é codificado pela placa de vídeo (bem mais rápido e leve que o VP8
+// feito pelo processador). Se o outro lado não tiver H.264, continua no codec que tinha.
+function preferH264(sdp) {
+  try {
+    const lines = sdp.split('\r\n'), mi = lines.findIndex(l => l.startsWith('m=video '));
+    if (mi < 0) return sdp;
+    const parts = lines[mi].split(' '), pts = parts.slice(3);
+    const rtp = pt => lines.find(l => l.startsWith('a=rtpmap:' + pt + ' ')) || '';
+    const fmtp = pt => lines.find(l => l.startsWith('a=fmtp:' + pt + ' ')) || '';
+    const h264 = pts.filter(pt => /H264\/90000/i.test(rtp(pt)));
+    if (!h264.length) return sdp;
+    // primeiro o modo 1 + perfil baseline com restrições (o que todo hardware suporta)
+    const rank = pt => (/packetization-mode=1/.test(fmtp(pt)) ? 0 : 2) + (/profile-level-id=42e0/i.test(fmtp(pt)) ? 0 : 1);
+    h264.sort((a, b) => rank(a) - rank(b));
+    const rtx = pts.filter(pt => h264.some(h => new RegExp('apt=' + h + '(;|$)').test(fmtp(pt))));
+    const first = [...h264, ...rtx];
+    lines[mi] = [...parts.slice(0, 3), ...first, ...pts.filter(pt => !first.includes(pt))].join(' ');
+    return lines.join('\r\n');
+  } catch { return sdp; }
 }
 
 // Se a imagem estiver passando por uma ponte (TURN), limita a 8 Mbps para a cota grátis durar.
@@ -399,7 +420,7 @@ function requestScreen(v) {
   try {
     const c = document.createElement('canvas'); c.width = 2; c.height = 2; c.getContext('2d').fillRect(0, 0, 2, 2);
     const dummy = c.captureStream(1);
-    const call = peer.call(v.conn.peer, dummy, { metadata: { screen: true } });
+    const call = peer.call(v.conn.peer, dummy, { metadata: { screen: true }, sdpTransform: preferH264 });
     v.call = call;
     call.on('stream', s => { if (view === v) { $('#vVideo').srcObject = s; lowLatency(call); } });
     call.on('close', () => { if (view === v && v.call === call && v.accepted) dropped(v); });
