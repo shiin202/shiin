@@ -1,7 +1,7 @@
 {
-  "version": "1.4.9",
-  "notes": "Acesso remoto mais liso: o vídeo agora usa a placa de vídeo (H.264), com menos atraso e menos uso do processador.",
+  "version": "1.4.10",
+  "notes": "Nova Central de Segurança do Windows com painel do Defender, análise de arquivos, cofre e relatórios.",
   "file": "Shiin-Instalador.exe",
-  "sha256": "48a4598d0cc53b3bd792c224e9f160c8dfc5ff5104ef92284c48b64adb4bbf00",
-  "size": 84047359
+  "sha256": "7eb02d01731b48643338eedd01307c8d53d4af1591b8043d406d8e0c506285ca",
+  "size": 83960823
 }
