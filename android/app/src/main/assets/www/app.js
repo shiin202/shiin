@@ -81,14 +81,18 @@ let peer, sess = null;
 function net(cls, txt) { $('#net').className = 'net ' + cls; $('#net span').textContent = txt; }
 // ICE: STUN grátis + TURN (retransmissão) quando configurado
 async function loadIce() {
-  const base = ICE.iceServers.slice();
-  if (!window.SHIIN_TURN_URL) return { iceServers: base };
-  try {
-    const ctl = new AbortController(); setTimeout(() => ctl.abort(), 5000);
-    const r = await fetch(window.SHIIN_TURN_URL, { signal: ctl.signal, cache: 'no-store' });
-    const extra = r.ok ? await r.json() : [];
-    return { iceServers: base.concat(Array.isArray(extra) ? extra : []) };
-  } catch { return { iceServers: base }; }
+  // STUN grátis + todas as pontes (TURN) grátis configuradas; a lista pode ser trocada
+  // online (turn.json no GitHub) sem precisar de atualização.
+  const base = ICE.iceServers.slice(), extra = [];
+  const get = async (url, ms) => { try { const c = new AbortController(); setTimeout(() => c.abort(), ms); const r = await fetch(url, { signal: c.signal, cache: 'no-store' }); return r.ok ? await r.json() : null; } catch { return null; } };
+  let cfg = await get('https://raw.githubusercontent.com/shiin202/shiin/updates/turn.json?t=' + Date.now(), 4000);
+  if (!cfg) cfg = { urls: window.SHIIN_TURN_URLS || (window.SHIIN_TURN_URL ? [window.SHIIN_TURN_URL] : []), servers: window.SHIIN_TURN_STATIC || [] };
+  const lists = await Promise.all((cfg.urls || []).map(u => get(u, 5000)));
+  lists.forEach(l => { const arr = Array.isArray(l) ? l : (l && l.iceServers) || []; arr.forEach(s => s && s.urls && extra.push(s)); });
+  (cfg.servers || []).forEach(s => s && s.urls && extra.push(s));
+  // tira STUN repetidos dos provedores (já temos Google/Cloudflare)
+  const turn = extra.filter(s => [].concat(s.urls).some(u => /^turns?:/.test(u)));
+  return { iceServers: base.concat(turn), iceCandidatePoolSize: 2 };
 }
 async function startPeer() {
   const ice = await loadIce();
@@ -112,7 +116,7 @@ async function startPeer() {
     if (!sess || call.peer !== sess.conn.peer) return call.close();
     call.answer(); sess.call = call;
     call.on('stream', s => { const v = $('#video'); v.srcObject = s; v.onloadedmetadata = () => { $('#wait').hidden = true; layout(); }; });
-    call.on('close', () => sess && endSession(true, 'A transmissão foi encerrada.'));
+    { const s1 = sess; call.on('close', () => { if (sess === s1 && s1.call === call && s1.accepted) dropped(s1); }); }
   });
 }
 ShiinAuth.onReady.push(u => { if (!peer || peer.destroyed) startPeer(); });
@@ -137,9 +141,9 @@ function connect(id, pass) {
 }
 
 function wireConn(conn, s0) {
-  conn.on('open', () => { if (sess === s0 && s0.conn === conn) conn.send({ t: 'hello', v: 2, name: (ShiinAuth.user && ShiinAuth.user.nick ? ShiinAuth.user.nick + ' (celular)' : 'Celular'), pass: s0.pass || undefined, client: 'android' }); });
+  conn.on('open', () => { if (sess === s0 && s0.conn === conn) conn.send({ t: 'hello', v: 2, name: (ShiinAuth.user && ShiinAuth.user.nick ? ShiinAuth.user.nick + ' (celular)' : 'Celular'), pass: s0.pass || undefined, client: 'android', resume: s0.tok || undefined }); });
   conn.on('data', d => { if (sess === s0 && s0.conn === conn) onData(d, s0.giveUp); });
-  conn.on('close', () => sess === s0 && s0.conn === conn && endSession(true, 'Conexão encerrada.'));
+  conn.on('close', () => { if (sess === s0 && s0.conn === conn) { if (s0.accepted || s0.resuming) dropped(s0); else endSession(true, 'Conexão encerrada.'); } });
   conn.on('error', () => { if (sess === s0 && s0.conn === conn && s0.accepted) endSession(true, 'Falha na conexão.'); });
 }
 
@@ -155,15 +159,17 @@ function onData(d, giveUp) {
   if (!sess) return;
   switch (d.t) {
     case 'accepted':
-      clearTimeout(giveUp); sess.accepted = true; sess.control = d.control; sess.name = d.name;
+      clearTimeout(giveUp); { const wasResume = sess.resuming; sess.resuming = false; if (d.tok) sess.tok = d.tok; sess.lastPong = performance.now(); if (wasResume) toast('Reconectado!', 'ok'); }
+      sess.accepted = true; sess.control = d.control; sess.name = d.name;
       $('#sName').textContent = d.name; $('#waitTxt').textContent = 'Recebendo a tela…';
       savePc(sess.id, d.name, sess.pass);
-      sess.pinger = setInterval(() => send({ t: 'ping', ts: performance.now() }), 2000);
+      { const sp = sess; clearInterval(sp.pinger); sp.pinger = setInterval(() => { if (sess !== sp) return; if (sp.accepted && performance.now() - sp.lastPong > 9000) return dropped(sp); send({ t: 'ping', ts: performance.now() }); }, 2000); }
       autoQuality();
       if (!sess.reverse) try { // pede o vídeo no mesmo sentido da conexão que funcionou
         const cv = document.createElement('canvas'); cv.width = 2; cv.height = 2; cv.getContext('2d').fillRect(0, 0, 2, 2);
         const s1 = sess, call = peer.call(s1.conn.peer, cv.captureStream(1), { metadata: { screen: true } });
         s1.call = call;
+        call.on('close', () => { if (sess === s1 && s1.call === call && s1.accepted) dropped(s1); });
         call.on('stream', st => { if (sess !== s1) return; const v = $('#video'); v.srcObject = st; try { call.peerConnection.getReceivers().forEach(r => { try { r.playoutDelayHint = 0; } catch {} try { r.jitterBufferTarget = 0; } catch {} }); } catch {} v.onloadedmetadata = () => { $('#wait').hidden = true; layout(); }; });
       } catch {}
       { const s0 = sess; s0.watch = setTimeout(async () => { if (sess === s0 && !(await videoFlowing(s0))) startFallbackView(); }, 7000); }
@@ -171,7 +177,7 @@ function onData(d, giveUp) {
     case 'rejected': clearTimeout(giveUp); endSession(true, d.why || 'O PC recusou o acesso.'); break;
     case 'busy': clearTimeout(giveUp); endSession(true, 'Esse PC já está em outra sessão.'); break;
     case 'control': sess.control = d.on; toast(d.on ? 'Controle liberado' : 'O PC deixou só visualização'); break;
-    case 'pong': $('#ping').textContent = Math.round(performance.now() - d.ts) + ' ms' + (sess.fb ? ' • compatível' : ''); break;
+    case 'pong': sess.lastPong = performance.now(); $('#ping').textContent = Math.round(performance.now() - d.ts) + ' ms' + (sess.fb ? ' • compatível' : ''); break;
     case 'jf': showJpegFrame(d); break;
     case 'bye': endSession(true, 'O PC encerrou a sessão.'); break;
     case 'tweaks': sess.tweaks = d.list || []; drawTweaks(); break;
@@ -188,9 +194,33 @@ function openSession() {
   $('#tools').hidden = true; $('#keys').hidden = true; $$('.sheet').forEach(s => s.hidden = true);
   view.z = 1; cur.x = .5; cur.y = .5; A.session(true); applyOrient();
 }
+// Conexão caiu no meio: reconecta sozinho (até 2 minutos), sem pedir Aceitar de novo.
+function dropped(s0) {
+  if (sess !== s0 || s0.resuming) return;
+  if (!s0.tok) return endSession(true, 'Conexão encerrada.');
+  s0.resuming = true; s0.accepted = false;
+  clearInterval(s0.pinger); clearTimeout(s0.watch);
+  try { s0.fconn && s0.fconn.close(); } catch {} s0.fconn = null; s0.fb = false; $('#fbCanvas').hidden = true; $('#video').hidden = false;
+  try { s0.call && s0.call.close(); } catch {} s0.call = null;
+  const old = s0.conn; s0.conn = { peer: old.peer, open: false, send() {}, close() {} }; try { old.close(); } catch {}
+  $('#wait').hidden = false; $('#waitTxt').textContent = 'Conexão caiu… reconectando';
+  $('#ping').textContent = 'reconectando…';
+  const t0 = Date.now();
+  const attempt = () => {
+    if (sess !== s0 || !s0.resuming) return;
+    if (Date.now() - t0 > 120000) return endSession(true, 'Não deu para reconectar.');
+    if (!peer || peer.disconnected || peer.destroyed || !peer.open) return setTimeout(attempt, 2000);
+    s0.reverse = false;
+    const c = peer.connect(PREFIX + s0.id, { reliable: true }); s0.conn = c; wireConn(c, s0);
+    setTimeout(() => { if (sess === s0 && s0.resuming && s0.conn === c && !c.open) ringHost(s0.id); }, 5000);
+    setTimeout(() => { if (sess === s0 && s0.resuming && s0.conn === c) { s0.conn = { peer: c.peer, open: false, send() {}, close() {} }; try { c.close(); } catch {} attempt(); } }, 14000);
+  };
+  setTimeout(attempt, 800);
+}
+
 function endSession(silent, msg) {
   if (!sess) return;
-  const s = sess; sess = null;
+  const s = sess; sess = null; s.resuming = false;
   clearInterval(s.pinger); clearTimeout(s.watch); try { s.fconn && s.fconn.close(); } catch {} $('#fbCanvas').hidden = true; $('#video').hidden = false;
   if (s.waitT) { clearTimeout(s.waitT.timer); s.waitT.resolve(false); s.waitT = null; }
   s.downs.forEach(k => { try { s.conn.send({ t: 'k', vk: k, e: 0, up: true }); } catch {} });

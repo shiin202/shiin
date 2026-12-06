@@ -7,6 +7,7 @@ EXE="dist/Shiin-Instalador-$VER.exe"
 [ -f "$EXE" ] || { echo "Não achei $EXE"; exit 1; }
 TMP=$(mktemp -d)
 cp "$EXE" "$TMP/Shiin-Instalador.exe"
+[ -f turn.json ] && cp turn.json "$TMP/turn.json"   # lista de pontes (TURN) lida pelo programa e pelo app
 SHA=$(sha256sum "$EXE" | cut -d' ' -f1); SIZE=$(stat -c%s "$EXE")
 python3 - "$TMP/latest.json" "$VER" "$NOTES" "$SHA" "$SIZE" <<'EOF'
 import json,sys
