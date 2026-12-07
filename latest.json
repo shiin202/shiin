@@ -1,7 +1,7 @@
 {
-  "version": "1.4.10",
-  "notes": "Nova Central de Segurança do Windows com painel do Defender, análise de arquivos, cofre e relatórios.",
+  "version": "1.4.11",
+  "notes": "Visual 2090 com nova identidade nos painéis, gráficos de CPU e RAM, resultados de Discos e Rede & Ping, Cinema e Painel do Dono.",
   "file": "Shiin-Instalador.exe",
-  "sha256": "7eb02d01731b48643338eedd01307c8d53d4af1591b8043d406d8e0c506285ca",
-  "size": 83960823
+  "sha256": "907400342c0e2683126acef56e45012317d565f61b800de0d766ddc9c8d8c9ba",
+  "size": 83982946
 }
