@@ -38,9 +38,6 @@ button{font-family:inherit;cursor:pointer}
 .side a i{font-style:normal;width:22px;text-align:center;font-size:17px;transition:.3s}
 .side a:hover{color:var(--txt);transform:translateX(4px)}
 .side a.on{color:#fff}.side a.on i{color:var(--c1);text-shadow:var(--glow);transform:scale(1.2)}
-.ind{position:absolute;left:12px;right:12px;height:47px;border-radius:14px;top:22px;transition:top .45s cubic-bezier(.7,-0.3,.3,1.3);
-  background:linear-gradient(90deg,rgba(0,240,255,.18),rgba(166,77,255,.12));border:1px solid rgba(0,240,255,.35);box-shadow:var(--glow),inset 0 0 20px rgba(0,240,255,.1)}
-.ind::before{content:'';position:absolute;left:-1px;top:10px;bottom:10px;width:3px;border-radius:3px;background:var(--c1);box-shadow:var(--glow)}
 .side-foot{margin-top:auto}
 
 /* páginas */

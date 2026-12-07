@@ -149,6 +149,7 @@
   function timeline(target, options) {
     const id = generation, list = el('div', null, 'sx-messages'), status = el('p', '', 'muted');
     list.setAttribute('role', 'log');
+    list.setAttribute('aria-busy', 'true');
     const text = el('textarea'); text.maxLength = 2000; text.placeholder = 'Escreva uma mensagem'; text.setAttribute('aria-label', 'Mensagem');
     const file = el('input'); file.type = 'file'; file.setAttribute('aria-label', 'Anexo de até 128 KB');
     const selection = el('p', '', 'muted');
@@ -238,12 +239,17 @@
         }
       }
       received = true;
+      list.removeAttribute('aria-busy');
       snapshot.docs.forEach(d => entries.set(d.id, d.data()));
       if (!cursor) { cursor = snapshot.docs.at(-1); hasOlder = snapshot.size === 50; }
       status.textContent = entries.size ? '' : 'Nenhuma mensagem.';
       render(true);
       options.onMessages?.();
-    }, e => { if (id === generation) status.textContent = e.code === 'permission-denied' ? 'Conversas indisponíveis para esta conta ou regras ainda não publicadas.' : 'Não foi possível carregar as mensagens.'; }));
+    }, e => {
+      if (id !== generation) return;
+      list.removeAttribute('aria-busy');
+      status.textContent = e.code === 'permission-denied' ? 'Conversas indisponíveis para esta conta ou regras ainda não publicadas.' : 'Não foi possível carregar as mensagens.';
+    }));
     return render;
   }
 
@@ -306,7 +312,7 @@
         name(to).then(x => { n.textContent = x; });
         list.append(row(n, b, el('small', format(chat.at))));
       });
-      if (!chatRows.length) list.append(el('p', 'Nenhuma conversa recente.', 'muted'));
+      if (!chatRows.length) list.append(el('p', 'Nenhuma conversa recente.', 'muted sx-empty'));
     };
     refreshList();
     const people = await getContacts();

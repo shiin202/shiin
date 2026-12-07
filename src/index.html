@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="social.css">
 <link rel="stylesheet" href="cinema.css">
 <link rel="stylesheet" href="security.css">
+<link rel="stylesheet" href="visual-2090.css">
 </head>
 <body>
 <canvas id="bg"></canvas>
@@ -24,7 +25,6 @@
 </header>
 
 <nav class="side">
-  <div class="ind"></div>
   <a data-p="home" class="on"><i>◈</i><span>Início</span></a>
   <a data-p="limpeza"><i>✦</i><span>Limpeza</span></a>
   <a data-p="discos"><i>⬢</i><span>Discos</span></a>
@@ -62,15 +62,22 @@
       </div>
     </div>
     <div class="grid3">
-      <div class="card gauge-card"><svg viewBox="0 0 120 120" class="gauge"><circle cx="60" cy="60" r="50"/><circle id="gCpu" cx="60" cy="60" r="50" class="val"/></svg><div class="gv"><b id="vCpu">0%</b><span>CPU</span></div></div>
-      <div class="card gauge-card"><svg viewBox="0 0 120 120" class="gauge"><circle cx="60" cy="60" r="50"/><circle id="gRam" cx="60" cy="60" r="50" class="val pink"/></svg><div class="gv"><b id="vRam">0%</b><span id="vRamTxt">RAM</span></div></div>
+      <div class="card gauge-card"><svg viewBox="0 0 120 120" class="gauge" aria-hidden="true"><defs><linearGradient id="cpuArc"><stop stop-color="#407fff"/><stop offset="1" stop-color="#00f0ff"/></linearGradient></defs><circle cx="60" cy="60" r="50"/><circle id="gCpu" cx="60" cy="60" r="50" class="val"/></svg><div class="gv"><b id="vCpu">0%</b><span>CPU</span></div><canvas id="cpuHistory" class="gauge-history" height="23" role="img" aria-label="Histórico recente de uso da CPU"></canvas></div>
+      <div class="card gauge-card"><svg viewBox="0 0 120 120" class="gauge" aria-hidden="true"><defs><linearGradient id="ramArc"><stop stop-color="#a64dff"/><stop offset="1" stop-color="#ff2d78"/></linearGradient></defs><circle cx="60" cy="60" r="50"/><circle id="gRam" cx="60" cy="60" r="50" class="val pink"/></svg><div class="gv"><b id="vRam">0%</b><span id="vRamTxt">RAM</span></div><canvas id="ramHistory" class="gauge-history" height="23" role="img" aria-label="Histórico recente de uso da RAM"></canvas></div>
       <div class="card"><h3>Discos</h3><div id="diskList" class="disks"></div></div>
     </div>
     <div class="card spark-card"><h3>Uso da CPU em tempo real</h3><canvas id="spark" height="70"></canvas></div>
   </section>
 
   <section class="page" id="p-limpeza"><div class="ph"><h2>Limpeza</h2><p>RAM, temporários, cache e DNS.</p></div><div class="tweaks" data-cat="limpeza"></div></section>
-  <section class="page" id="p-discos"><div class="ph"><h2>Discos</h2><p>SSD, NVMe e HD: saúde, verificação e otimização.</p></div><div class="tweaks" data-cat="discos"></div></section>
+  <section class="page" id="p-discos">
+    <div class="ph"><h2>Discos</h2><p>SSD, NVMe e HD: saúde, verificação e otimização.</p></div>
+    <div class="tweaks" data-cat="discos"></div>
+    <div class="grid2 visual-results">
+      <div class="card"><h3>Espaço dos volumes</h3><div id="diskDetails" class="disks"></div></div>
+      <div class="card"><h3>Saúde dos discos</h3><div id="diskHealth" class="result-lines" aria-live="polite"></div><p class="muted result-placeholder">Execute a verificação de saúde para ver os dados informados pelo Windows.</p></div>
+    </div>
+  </section>
   <section class="page" id="p-gpu">
     <div class="ph"><h2>Placa de vídeo</h2><p>Adaptadores detectados e informações do driver no Windows.</p></div>
     <div class="card"><div class="row"><button class="primary" id="gpuRefresh">Atualizar informações</button><button class="ghost" id="gpuGraphics">Configurações gráficas do Windows</button><button class="ghost" id="gpuWindows">Windows Update</button></div>
@@ -86,7 +93,11 @@
   </section>
   <section class="page" id="p-desempenho"><div class="ph"><h2>Desempenho</h2><p>Ajustes de registro, serviços e políticas. Desfazer usa valores previstos e pode não recuperar suas configurações anteriores.</p></div><div class="tweaks" data-cat="desempenho"></div></section>
   <section class="page" id="p-input"><div class="ph"><h2>Input Lag</h2><p>Mouse e teclado respondendo mais rápido.</p></div><div class="tweaks" data-cat="input"></div></section>
-  <section class="page" id="p-rede"><div class="ph"><h2>Rede & Ping</h2><p>Menos ping, DNS mais rápido e rede sem limite.</p></div><div class="tweaks" data-cat="rede"></div></section>
+  <section class="page" id="p-rede">
+    <div class="ph"><h2>Rede & Ping</h2><p>Menos ping, DNS mais rápido e rede sem limite.</p></div>
+    <div class="tweaks" data-cat="rede"></div>
+    <div class="card visual-results"><h3>Último teste de ping</h3><div id="pingResult" class="result-lines" aria-live="polite"></div><p class="muted result-placeholder">Execute Testar ping para ver a latência, a oscilação e a perda de pacotes.</p></div>
+  </section>
 
   <!-- REMOTO -->
   <section class="page" id="p-remoto">

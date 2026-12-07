@@ -202,7 +202,9 @@
     target.append(schedule);
     for (const [slot, label] of Object.entries(roomNames)) {
       const card = el('article', null, 'cinema-programme'), title = el('h3', 'Programação a definir'), time = el('time');
-      card.append(el('small', label), title, time);
+      const poster = el('header', null, 'cinema-poster');
+      poster.append(el('small', label), title, time);
+      card.append(poster);
       let editor = null;
       if (ShiinAuth.user?.role === 'admin') {
         const name = field('Título · ' + label, 90), start = field('Data e hora · ' + label, 16);

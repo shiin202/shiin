@@ -22,7 +22,6 @@ function askBox(text) {
 // ───────── Navegação ─────────
 function go(p) {
   $$('.side a').forEach(a => a.classList.toggle('on', a.dataset.p === p));
-  const a = $(`.side a[data-p="${p}"]`); $('.ind').style.top = a.offsetTop + 'px';
   $$('.page').forEach(s => s.classList.toggle('on', s.id === 'p-' + p));
   if (p === 'gpu') refreshGpu();
   if (p === 'seguranca') document.dispatchEvent(new Event('shiin-security-open'));
@@ -59,7 +58,20 @@ function log(line) {
   if (/^(✅|OK)/.test(line)) s.className = 'ok'; else if (/^(⚠️|Aviso)/.test(line)) s.className = 'w'; else if (/^(⚡|↩️|🛡️|═)/.test(line)) s.className = 'h';
   el.appendChild(s); el.scrollTop = el.scrollHeight;
 }
-shiin.onLog(d => log(d.line));
+const resultViews = {
+  pingtest: { panel: $('#pingResult'), resultLine: /^(?:8\.8\.8\.8|1\.1\.1\.1)(?:: média | sem resposta)/ },
+  saude: { panel: $('#diskHealth'), resultLine: /^\[.+\].+\| Saúde:/ }
+};
+shiin.onLog(({ id, line }) => {
+  log(line);
+  const view = resultViews[id];
+  if (!view) return;
+  if (line.startsWith('⚡ ')) view.panel.replaceChildren();
+  if (!view.resultLine.test(line)) return;
+  const result = document.createElement('p');
+  result.textContent = line;
+  view.panel.append(result);
+});
 
 // ───────── Otimizações ─────────
 const ICONS = { ram: '🧠', temp: '🗑️', cache: '🧹', lixeira: '♻️', flushdns: '🌐', dism: '🧬', saude: '❤️', scan: '🔍', trim: '💾', sfc: '🛠️', energia: '🔋', gamemode: '🎮', prioridade: '🚀', gpusched: '🖥️', visual: '✨', bgapps: '⛔', servicos: '⚙️', telemetria: '🕵️', startup: '📋', mouse: '🖱️', mousebuffer: '⌖', teclado: '⌨️', timer: '⏱️', nagle: '📶', throttle: '🌊', tcp: '🔧', pingtest: '📍', dnstest: '🏁', dnsapply: '🎯', netreset: '🩹' };
@@ -111,14 +123,35 @@ $('#boostAll').onclick = async () => {
 };
 
 // ───────── Status ao vivo ─────────
-const hist = Array(60).fill(0);
-function spark() {
-  const c = $('#spark'), x = c.getContext('2d'); c.width = c.clientWidth * devicePixelRatio; c.height = 70 * devicePixelRatio;
-  const W = c.width, H = c.height, g = x.createLinearGradient(0, 0, 0, H);
-  g.addColorStop(0, 'rgba(0,240,255,.45)'); g.addColorStop(1, 'rgba(166,77,255,0)');
-  x.beginPath(); hist.forEach((v, i) => { const px = i / (hist.length - 1) * W, py = H - v / 100 * H * .92 - 2; i ? x.lineTo(px, py) : x.moveTo(px, py); });
-  x.strokeStyle = '#00f0ff'; x.lineWidth = 2 * devicePixelRatio; x.shadowColor = '#00f0ff'; x.shadowBlur = 10; x.stroke();
-  x.lineTo(W, H); x.lineTo(0, H); x.closePath(); x.fillStyle = g; x.shadowBlur = 0; x.fill();
+const cpuHistory = [], ramHistory = [];
+function spark(canvas, history, color, fill, height) {
+  const width = canvas.clientWidth;
+  if (!width || !history.length) return;
+  const ratio = Math.min(devicePixelRatio, 2);
+  canvas.width = Math.round(width * ratio);
+  canvas.height = Math.round(height * ratio);
+  const ctx = canvas.getContext('2d');
+  ctx.scale(ratio, ratio);
+  const start = history.length === 1 ? Math.max(0, width - 2) : width * (60 - history.length) / 59;
+  const y = value => height - 3 - Math.max(0, Math.min(100, value)) * (height - 6) / 100;
+  ctx.beginPath();
+  ctx.moveTo(start, y(history[0]));
+  if (history.length === 1) ctx.lineTo(width, y(history[0]));
+  history.slice(1).forEach((value, i) => ctx.lineTo(start + (width - start) * (i + 1) / (history.length - 1), y(value)));
+  ctx.strokeStyle = color;
+  ctx.lineWidth = height > 30 ? 1.8 : 1.2;
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 6;
+  ctx.stroke();
+  ctx.lineTo(width, height);
+  ctx.lineTo(start, height);
+  ctx.closePath();
+  const shade = ctx.createLinearGradient(0, 0, 0, height);
+  shade.addColorStop(0, fill);
+  shade.addColorStop(1, 'transparent');
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = shade;
+  ctx.fill();
 }
 const setGauge = (el, pct) => { el.style.strokeDashoffset = 314 - 314 * pct / 100; };
 async function tick() {
@@ -129,15 +162,35 @@ async function tick() {
   $('#vRamTxt').textContent = `RAM ${fmtGB(s.ramUsed)} / ${fmtGB(s.ramTotal)}`;
   $('#cpuName').textContent = s.cpuName; $('#cores').textContent = s.cores + ' threads';
   const h = Math.floor(s.uptime / 3600), m = Math.floor(s.uptime % 3600 / 60); $('#uptime').textContent = `Ligado há ${h}h ${m}min`;
-  hist.push(s.cpu); hist.shift(); spark();
+  cpuHistory.push(s.cpu);
+  ramHistory.push(ram);
+  if (cpuHistory.length > 60) { cpuHistory.shift(); ramHistory.shift(); }
+  if ($('#p-home').classList.contains('on')) {
+    spark($('#spark'), cpuHistory, '#00f0ff', '#00f0ff38', 82);
+    spark($('#cpuHistory'), cpuHistory, '#00f0ff', '#00f0ff30', 23);
+    spark($('#ramHistory'), ramHistory, '#ff2d78', '#ff2d7830', 23);
+  }
   window.myHost = s.host;
 }
 setInterval(tick, 1000); tick();
 
 async function loadDisks() {
-  const d = await shiin.disks();
-  $('#diskList').innerHTML = d.map(v => { const used = v.size - v.free, p = Math.round(used / v.size * 100); return `<div class="d"><div class="l"><span>${v.letter}: ${v.label || ''}</span><span>${fmtGB(v.free)} livres</span></div><div class="bar"><i data-w="${p}"></i></div></div>`; }).join('') || '<p class="muted">—</p>';
-  requestAnimationFrame(() => $$('#diskList .bar i').forEach(i => i.style.width = i.dataset.w + '%'));
+  const volumes = await shiin.disks();
+  for (const list of [$('#diskList'), $('#diskDetails')]) {
+    list.replaceChildren();
+    if (!volumes.length) list.textContent = '—';
+    for (const disk of volumes) {
+      const percentage = disk.size > 0 ? Math.max(0, Math.min(100, Math.round((disk.size - disk.free) / disk.size * 100))) : null;
+      const item = document.createElement('div');
+      item.className = 'd';
+      item.innerHTML = '<div class="l"><span></span><span></span></div><div class="bar"><i></i></div>';
+      const [name, capacity] = item.querySelectorAll('.l span');
+      name.textContent = `${disk.letter}: ${disk.label || ''}`.trim();
+      capacity.textContent = percentage === null ? `${fmtGB(disk.free)} livres` : `${fmtGB(disk.free)} livres · ${percentage}% usado`;
+      list.append(item);
+      if (percentage !== null) requestAnimationFrame(() => { item.querySelector('.bar i').style.width = percentage + '%'; });
+    }
+  }
 }
 loadDisks();
 

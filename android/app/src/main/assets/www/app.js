@@ -14,15 +14,20 @@ function ask(text) { return new Promise(r => { $('#askTxt').textContent = text; 
 // ───────── Fundo animado (para durante a sessão) ─────────
 (() => {
   const c = $('#bg'), x = c.getContext('2d'); let W, H, pts = [];
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
+  let lastFrame = 0;
   const rs = () => { W = c.width = innerWidth; H = c.height = innerHeight; pts = Array.from({ length: 40 }, () => ({ x: Math.random() * W, y: Math.random() * H, vx: (Math.random() - .5) * .4, vy: (Math.random() - .5) * .4 })); };
   addEventListener('resize', rs); rs();
-  (function loop() {
-    if (!$('#session').hidden) return setTimeout(loop, 500);
+  function loop(now = performance.now()) {
+    if (!$('#session').hidden || document.hidden || reducedMotion.matches) return setTimeout(loop, 500);
+    requestAnimationFrame(loop);
+    if (now - lastFrame < 32) return;
+    lastFrame = now;
     x.clearRect(0, 0, W, H);
     for (const p of pts) { p.x += p.vx; p.y += p.vy; if (p.x < 0 || p.x > W) p.vx *= -1; if (p.y < 0 || p.y > H) p.vy *= -1; x.fillStyle = 'rgba(160,220,255,.6)'; x.fillRect(p.x, p.y, 2, 2); }
     for (let i = 0; i < pts.length; i++) for (let j = i + 1; j < pts.length; j++) { const a = pts[i], b = pts[j], d = (a.x - b.x) ** 2 + (a.y - b.y) ** 2; if (d < 12000) { x.strokeStyle = `rgba(140,90,255,${.25 * (1 - d / 12000)})`; x.beginPath(); x.moveTo(a.x, a.y); x.lineTo(b.x, b.y); x.stroke(); } }
-    requestAnimationFrame(loop);
-  })();
+  }
+  requestAnimationFrame(loop);
 })();
 
 // ───────── Início ─────────
