@@ -1,7 +1,7 @@
 {
-  "version": "1.4.11",
-  "notes": "Visual 2090 com nova identidade nos painéis, gráficos de CPU e RAM, resultados de Discos e Rede & Ping, Cinema e Painel do Dono.",
+  "version": "1.4.12",
+  "notes": "Nova aba Bot PULSE para o dono controlar o bot do Discord. Ela só aparece no PC que tem o bot.",
   "file": "Shiin-Instalador.exe",
-  "sha256": "907400342c0e2683126acef56e45012317d565f61b800de0d766ddc9c8d8c9ba",
-  "size": 83982946
+  "sha256": "a799fcd4625ced0a10062e6e19e2a522f7cc01398ff7f14e51bf11e7ba79e432",
+  "size": 83950806
 }
