@@ -1,0 +1,7 @@
+.pulse-state{margin-top:6px}
+.pulse-state.on i{background:#3dffa0;box-shadow:0 0 8px #3dffa0}
+.pulse-state:not(.on) i{background:#ff4d6d}
+.pulse-sel{background:rgba(255,255,255,.06);color:inherit;border:1px solid var(--line);border-radius:8px;padding:6px 10px;font:inherit;font-size:13px}
+.pulse-sel option{background:#0b0d1a}
+.pulse-log{margin:12px 0 0;max-height:340px;overflow:auto;background:rgba(0,0,0,.35);border:1px solid var(--line);border-radius:10px;padding:12px;font:12px/1.5 Consolas,'JetBrains Mono',monospace;white-space:pre-wrap;word-break:break-word;color:#cfd6ff}
+#p-pulse .mono{font-family:'Cascadia Code',Consolas,monospace}

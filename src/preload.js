@@ -42,5 +42,10 @@ contextBridge.exposeInMainWorld('shiin', {
   autostartSet: on => ipcRenderer.invoke('autostart:set', on),
   showApp: () => ipcRenderer.send('app:show'),
   remoteRequest: name => ipcRenderer.send('remote:request', name),
-  copy: t => ipcRenderer.invoke('clip:write', t)
+  copy: t => ipcRenderer.invoke('clip:write', t),
+  pulseStatus: () => ipcRenderer.invoke('pulse:status'),
+  pulseAction: (action, id) => ipcRenderer.invoke('pulse:action', action, id),
+  pulseLogs: (id, bytes) => ipcRenderer.invoke('pulse:logs', id, bytes),
+  pulseOptions: opts => ipcRenderer.invoke('pulse:options', opts),
+  pulseOpenFolder: () => ipcRenderer.invoke('pulse:openFolder')
 });

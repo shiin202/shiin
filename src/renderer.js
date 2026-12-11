@@ -25,6 +25,7 @@ function go(p) {
   $$('.page').forEach(s => s.classList.toggle('on', s.id === 'p-' + p));
   if (p === 'gpu') refreshGpu();
   if (p === 'seguranca') document.dispatchEvent(new Event('shiin-security-open'));
+  if (p === 'pulse') document.dispatchEvent(new Event('shiin-pulse-open'));
 }
 $$('.side a').forEach(a => a.onclick = () => go(a.dataset.p));
 

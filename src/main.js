@@ -7,6 +7,7 @@ const fs = require('fs');
 const os = require('os');
 const { configureDisplayCapture, setupCinemaDesktop } = require('./cinema-desktop');
 const { setupSecurity } = require('./security');
+const { createPulse } = require('./pulse');
 protocol.registerSchemesAsPrivileged([{ scheme: 'shiin-cinema-media', privileges: { standard: true, secure: true, corsEnabled: true, stream: true } }]);
 // Instalar o registro antes de carregar o restante do aplicativo.
 const logFile = path.join(app.getPath('appData'), 'Shiin', 'log.txt');
@@ -29,6 +30,7 @@ fs.mkdirSync(dataDir, { recursive: true });
 const cfgFile = path.join(dataDir, 'config.json');
 const readCfg = () => { try { return JSON.parse(fs.readFileSync(cfgFile, 'utf8')); } catch { return {}; } };
 const writeCfg = c => fs.writeFileSync(cfgFile, JSON.stringify(c, null, 2));
+const pulse = createPulse({ dataDir, documentsDir: app.getPath('documents'), readCfg, writeCfg, log: startupLog });
 
 // ───────── Administrador ─────────
 function isAdmin() {
@@ -120,9 +122,10 @@ app.whenReady().then(async () => {
   app.on('second-instance', () => showWin());
   createWindow();
   createTray();
+  pulse.init().catch(e => startupLog('PULSE: falha ao iniciar: ' + (e.stack || e)));
 });
 app.on('window-all-closed', () => app.quit());
-app.on('before-quit', () => { quitting = true; try { inputProc && inputProc.kill(); } catch {} });
+app.on('before-quit', () => { quitting = true; try { inputProc && inputProc.kill(); } catch {} try { pulse.shutdown(); } catch {} });
 
 // ───────── IPC: janela ─────────
 ipcMain.on('social:notify', (event, kind) => {
@@ -164,6 +167,20 @@ ipcMain.handle('tweaks:open-admin', async event => {
     detail:'Chamadas e sessões em andamento serão encerradas. Execute a ação novamente depois de reabrir.', buttons:['Cancelar','Reabrir'], defaultId:0, cancelId:0, noLink:true });
   return approval.response === 1 && relaunchAsAdmin();
 });
+
+// ───────── IPC: bot PULSE (só neste PC, se a pasta do bot existir) ─────────
+const pulseIds = ['bot', 'publicador'];
+ipcMain.handle('pulse:status', e => isAppFrame(e.senderFrame) ? pulse.status() : null);
+ipcMain.handle('pulse:action', async (e, action, id) => {
+  if (!isAppFrame(e.senderFrame) || !['start', 'stop', 'restart'].includes(action)) return { ok: false };
+  const ids = id === 'all' ? pulseIds : pulseIds.includes(id) ? [id] : [];
+  let result = { ok: ids.length > 0 };
+  for (const one of ids) { const r = await pulse[action](one); if (!r.ok) result = r; }
+  return result;
+});
+ipcMain.handle('pulse:logs', (e, id, bytes) => isAppFrame(e.senderFrame) && pulseIds.includes(id) ? pulse.logs(id, bytes) : '');
+ipcMain.handle('pulse:options', (e, opts) => isAppFrame(e.senderFrame) && opts && typeof opts === 'object' ? pulse.setOptions(opts) : null);
+ipcMain.handle('pulse:openFolder', e => { if (isAppFrame(e.senderFrame)) shell.openPath(pulse.openLogFolder()); });
 
 ipcMain.handle('restore:open', () => spawn('rstrui.exe', [], { detached: true }));
 

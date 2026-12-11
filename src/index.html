@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="cinema.css">
 <link rel="stylesheet" href="security.css">
 <link rel="stylesheet" href="visual-2090.css">
+<link rel="stylesheet" href="pulse.css">
 </head>
 <body>
 <canvas id="bg"></canvas>
@@ -38,6 +39,7 @@
   <a data-p="amigos"><i>👥</i><span>Amigos</span><b class="navbadge" id="reqBadge" hidden>0</b></a>
   <a role="button" tabindex="0" data-shiin-social="chat"><i>▤</i><span>Conversas</span></a>
   <a role="button" tabindex="0" data-shiin-social="cinema"><i>▰</i><span>Cinema</span></a>
+  <a data-p="pulse" id="navPulse" hidden><i>🤖</i><span>Bot PULSE</span></a>
   <a data-p="dono" id="navDono" hidden><i>👑</i><span>Painel do Dono</span></a>
   <div class="side-foot">
     <div class="me"><b id="meNick">—</b><small id="meEmail"></small><button class="ghost sm" id="logoutBtn">Sair da conta</button></div>
@@ -153,6 +155,22 @@
     <div class="card" id="fOutCard" hidden><h3>Pedidos enviados</h3><div id="fOut" class="flist"></div></div>
   </section>
 
+  <!-- BOT PULSE -->
+  <section class="page" id="p-pulse">
+    <div class="ph"><h2>Bot PULSE</h2><p>Bot do Discord e publicador de atualizações rodando escondidos, sem janela de prompt.</p></div>
+    <div class="card">
+      <div class="row" style="margin-top:0"><button class="primary" id="pulseAll">Iniciar tudo</button><button class="danger" id="pulseStopAll">Parar tudo</button><button class="ghost" id="pulseRestartAll">Reiniciar tudo</button><button class="ghost" id="pulseFolder">📂 Pasta dos registros</button></div>
+      <label class="sw"><input type="checkbox" id="pulseAuto"><span></span>Iniciar junto com o Shiin</label>
+      <label class="sw"><input type="checkbox" id="pulseKeep"><span></span>Manter rodando quando o Shiin fechar</label>
+      <p class="muted">Pasta: <span class="mono" id="pulseDir"></span>. Se cair, reinicia sozinho. O token do <span class="mono">.env</span> nunca aparece no registro.</p>
+    </div>
+    <div class="grid2" id="pulseServices"></div>
+    <div class="card">
+      <div class="row" style="margin-top:0"><h3 style="margin:0;flex:1">Registro</h3><select id="pulseLogSel" class="pulse-sel"><option value="bot">Bot PULSE</option><option value="publicador">Publicador</option></select><button class="ghost sm" id="pulseLogRefresh">Atualizar</button></div>
+      <pre id="pulseLog" class="pulse-log">Nenhum registro ainda.</pre>
+    </div>
+  </section>
+
   <!-- PAINEL DO DONO -->
   <section class="page" id="p-dono">
     <div class="ph"><h2>Painel do Dono</h2><p>Gere códigos de acesso, veja quem usa o Shiin e bloqueie quando precisar.</p></div>
@@ -234,6 +252,7 @@
 <script src="remote.js"></script>
 <script src="update.js"></script>
 <script src="dono.js"></script>
+<script src="pulse-ui.js"></script>
 <script src="amigos.js"></script>
 <script src="social-config.js"></script>
 <script src="social-data.js"></script>

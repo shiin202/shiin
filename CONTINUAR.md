@@ -81,3 +81,9 @@ Suba `"version"` no `package.json` antes de compilar. Na branch `updates`, publi
 - PC 1.4.7 / Android 1.4.0: o último movimento do mouse/dedo sempre é enviado (antes era descartado pelo limitador e o cursor parava antes do lugar).
 - PC 1.4.8 / Android 1.4.1 (Cinema): áudio Opus estéreo 192 kbps (sdpTransform `hiFiAudio`), vídeo até 8 Mbps dividido pelo nº de pessoas (24 Mbps total, mín. 3), `maintain-framerate`, contentHint motion/music, jitterBufferTarget 250 ms em quem assiste.
 - PC 1.4.9 / Android 1.4.2 (remoto): `preferH264` (sdpTransform) na oferta de quem acessa e na resposta do host → vídeo em H.264 (codificação pela placa de vídeo no Windows, decodificação por hardware no celular). Testado: inbound codec H264 42e01f.
+
+## Bot PULSE dentro do Shiin (PC 1.4.12)
+- Aba **Bot PULSE** (só aparece se existir `Documentos\boot discord\src\index.js`; outra pasta: `pulse.dir` em `%APPDATA%\Shiin\config.json`). Nos PCs dos clientes ela fica escondida e nada roda.
+- `src/pulse.js` (processo principal) abre `src/pulse-runner.js` com o Node do PC, sem janela: um para `node src/index.js` e outro para `node publicar.mjs --watch`. O executor reinicia o processo se cair (espera 2 s, dobrando até 60 s) e grava `data\bot.log` / `data\publicar.log` (troca para `.1` acima de 2 MB), apagando o token do `.env` e qualquer texto com formato de token do Discord.
+- Opções: iniciar junto com o Shiin (padrão ligado) e manter rodando ao fechar (padrão desligado). Os PIDs ficam em `%APPDATA%\Shiin\pulse-pids.json`; ao abrir de novo, o Shiin adota os processos que continuaram rodando em vez de abrir duplicados.
+- Teste: `node tests/pulse.test.js`.
