@@ -1,7 +1,7 @@
 {
-  "version": "1.4.12",
-  "notes": "Nova aba Bot PULSE para o dono controlar o bot do Discord. Ela só aparece no PC que tem o bot.",
-  "file": "Shiin-Instalador.exe",
-  "sha256": "a799fcd4625ced0a10062e6e19e2a522f7cc01398ff7f14e51bf11e7ba79e432",
-  "size": 83950806
+    "version":  "1.4.13",
+    "notes":  "Cinema ligado aos novos canais do Discord: Sala 1, Sala 2 e #cinema-conversas.",
+    "file":  "Shiin-Instalador.exe",
+    "sha256":  "f5b24a3ac3c2431e76c557a2e7b8659e975e8c82b260292ab1eed03fad2ad06b",
+    "size":  83919326
 }
