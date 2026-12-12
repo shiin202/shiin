@@ -16,7 +16,32 @@
   media.hidden = true;
   dock.hidden = true;
   document.body.append(media, dock);
-  const stop = s => s?.getTracks().forEach(t => t.stop());
+  const stop = s => { s?.getTracks().forEach(t => t.stop()); s?.shiinStopAudio?.(); };
+
+  // Som do PC sem o Discord (shiin-audio.exe): quem está na mesma chamada não ouve a própria voz.
+  async function discordFreeAudio() {
+    if (!window.shiin?.systemAudioStart) return null;
+    const context = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+    let off = null;
+    try {
+      await context.audioWorklet.addModule('pcm-worklet.js');
+      const node = new AudioWorkletNode(context, 'shiin-pcm', { numberOfInputs: 0, outputChannelCount: [2] });
+      const output = context.createMediaStreamDestination();
+      node.connect(output);
+      off = shiin.onSystemAudio(chunk => node.port.postMessage(chunk));
+      const result = await shiin.systemAudioStart();
+      if (!result?.ok) throw Error('sem captura');
+      await context.resume();
+      let stopped = false;
+      return {
+        track: output.stream.getAudioTracks()[0],
+        stop: () => { if (stopped) return; stopped = true; off(); shiin.systemAudioStop(); context.close().catch(() => {}); }
+      };
+    } catch {
+      off?.(); shiin.systemAudioStop(); context.close().catch(() => {});
+      return null;
+    }
+  }
   const safeId = id => typeof id === 'string' && /^[A-Za-z0-9_-]{16,80}$/.test(id);
   const isFresh = value => D.ms(value) > Date.now() - 75000;
   const error = () => notice('Não foi possível conectar a mídia. Verifique a rede e as permissões.');
@@ -618,6 +643,14 @@
     } catch (error) {
       if (error.name === 'NotAllowedError' || error.name === 'AbortError') throw Error('A transmissão não foi iniciada. Clique em Transmitir minha tela e escolha uma tela ou janela.');
       throw Error('O Windows não conseguiu capturar a fonte escolhida. Tente outra tela ou janela.');
+    }
+    if (r.kind === 'cinema' && stream.getAudioTracks().length) {
+      const clean = await discordFreeAudio();
+      if (clean) { // troca o som do PC inteiro pelo som sem o Discord
+        stream.getAudioTracks().forEach(t => { t.stop(); stream.removeTrack(t); });
+        stream.addTrack(clean.track);
+        stream.shiinStopAudio = clean.stop;
+      }
     }
     try {
       if (r.kind === 'cinema' && room === r && r.sourceRequest === request) {

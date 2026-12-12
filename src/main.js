@@ -5,7 +5,7 @@ const path = require('path');
 const { pathToFileURL } = require('url');
 const fs = require('fs');
 const os = require('os');
-const { configureDisplayCapture, setupCinemaDesktop } = require('./cinema-desktop');
+const { configureDisplayCapture, setupCinemaDesktop, setupSystemAudio } = require('./cinema-desktop');
 const { setupSecurity } = require('./security');
 const { createPulse } = require('./pulse');
 protocol.registerSchemesAsPrivileged([{ scheme: 'shiin-cinema-media', privileges: { standard: true, secure: true, corsEnabled: true, stream: true } }]);
@@ -118,6 +118,8 @@ app.whenReady().then(async () => {
   }
   if (!app.requestSingleInstanceLock()) return app.quit();
   setupCinemaDesktop({ ipcMain, protocol, net, shell, dialog, window: () => win, isAppFrame, dataDir });
+  const stopSystemAudio = setupSystemAudio({ ipcMain, isAppFrame, log: startupLog });
+  app.on('before-quit', stopSystemAudio);
   setupSecurity({ app, ipcMain, BrowserWindow, shell, dialog, safeStorage, getWindow: () => win, isAppFrame, dataDir });
   app.on('second-instance', () => showWin());
   createWindow();

@@ -28,6 +28,43 @@ function configureDisplayCapture({ window, desktopCapturer, dialog, isAppFrame, 
   });
 }
 
+// Som do PC sem o Discord: o shiin-audio.exe captura tudo menos a árvore de processos do Discord,
+// para quem está na mesma chamada não ouvir a própria voz voltando pela transmissão do Cinema.
+function setupSystemAudio({ ipcMain, isAppFrame, log = () => {} }) {
+  const { spawn } = require('node:child_process');
+  const exe = path.join(__dirname, 'bin', 'shiin-audio.exe').replace('app.asar' + path.sep, 'app.asar.unpacked' + path.sep);
+  let child = null;
+  const stop = () => { if (child) { const c = child; child = null; try { c.kill(); } catch {} } };
+
+  ipcMain.handle('audio:start', event => new Promise(resolve => {
+    if (!isAppFrame(event.senderFrame) || process.platform !== 'win32') return resolve({ ok: false });
+    stop();
+    let proc;
+    try { proc = spawn(exe, [String(process.pid)], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true }); }
+    catch (error) { log('Áudio sem Discord indisponível: ' + error.message); return resolve({ ok: false }); }
+    child = proc;
+    const sender = event.sender;
+    let started = false, errText = '';
+    const finish = result => { if (!started) { started = true; resolve(result); } };
+    proc.stderr.on('data', data => {
+      errText += data;
+      const ok = /^OK (\w+)=/m.exec(errText);
+      if (ok) finish({ ok: true, excluded: ok[1] });
+      else if (/^ERRO/m.test(errText)) { log('Áudio sem Discord: ' + errText.trim()); finish({ ok: false }); }
+    });
+    proc.stdout.on('data', chunk => {
+      if (child !== proc || sender.isDestroyed()) return;
+      sender.send('audio:pcm', chunk);
+    });
+    proc.on('error', error => { log('Áudio sem Discord: ' + error.message); finish({ ok: false }); });
+    proc.on('exit', () => { if (child === proc) child = null; finish({ ok: false }); });
+    sender.once('destroyed', () => { if (child === proc) stop(); });
+    setTimeout(() => finish({ ok: false }), 8000);
+  }));
+  ipcMain.handle('audio:stop', event => { if (isAppFrame(event.senderFrame)) stop(); });
+  return stop;
+}
+
 function setupCinemaDesktop({ ipcMain, protocol, net, shell, dialog, window, isAppFrame, dataDir }) {
   const sources = new Map();
   const sourceKeys = new Map();
@@ -108,4 +145,4 @@ function setupCinemaDesktop({ ipcMain, protocol, net, shell, dialog, window, isA
   });
 }
 
-module.exports = { configureDisplayCapture, setupCinemaDesktop };
+module.exports = { configureDisplayCapture, setupCinemaDesktop, setupSystemAudio };

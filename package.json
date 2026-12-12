@@ -1,7 +1,7 @@
 {
   "name": "shiin",
   "productName": "Shiin",
-  "version": "1.4.13",
+  "version": "1.4.14",
   "description": "Shiin - Otimizador completo do PC + Acesso Remoto",
   "main": "src/main.js",
   "author": "Shiin",
@@ -19,6 +19,9 @@
   "build": {
     "appId": "com.shiin.app",
     "productName": "Shiin",
+    "asarUnpack": [
+      "src/bin/**"
+    ],
     "files": [
       "src/**/*",
       "package.json"
