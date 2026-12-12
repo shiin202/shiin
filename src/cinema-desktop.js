@@ -4,7 +4,7 @@ const { randomBytes } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 
 const cinemaUrl = 'https://shiin-cinema.multichatpro.workers.dev/cinema/';
-const discordChannels = Object.freeze({ link: '1531714596900044829', sala1: '1531714597344645223', sala2: '1531714597344645224' });
+const discordChannels = Object.freeze({ link: '1580995353933516850', sala1: '1580995355183554690', sala2: '1580995356320071782' });
 const extensions = ['mp4', 'webm', 'm4v', 'mov'];
 
 function configureDisplayCapture({ window, desktopCapturer, dialog, isAppFrame, log }) {

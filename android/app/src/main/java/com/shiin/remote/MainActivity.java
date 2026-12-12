@@ -298,9 +298,9 @@ public class MainActivity extends Activity {
             if (slot == null) return;
             final String channel;
             switch (slot) {
-                case "link": channel = "1531714596900044829"; break;
-                case "sala1": channel = "1531714597344645223"; break;
-                case "sala2": channel = "1531714597344645224"; break;
+                case "link": channel = "1580995353933516850"; break;
+                case "sala1": channel = "1580995355183554690"; break;
+                case "sala2": channel = "1580995356320071782"; break;
                 default: return;
             }
             String route = "/channels/1531714593951453204/" + channel;
