@@ -1,7 +1,7 @@
 {
-    "version":  "1.4.13",
-    "notes":  "Cinema ligado aos novos canais do Discord: Sala 1, Sala 2 e #cinema-conversas.",
+    "version":  "1.4.14",
+    "notes":  "Cinema: quem está na mesma chamada do Discord não ouve mais a própria voz na transmissão da tela.",
     "file":  "Shiin-Instalador.exe",
-    "sha256":  "f5b24a3ac3c2431e76c557a2e7b8659e975e8c82b260292ab1eed03fad2ad06b",
-    "size":  83919326
+    "sha256":  "867b06dcf5e23cb47c35ec803b5814928c560a1fa0ccf2977cd40536510c7eca",
+    "size":  84079633
 }
